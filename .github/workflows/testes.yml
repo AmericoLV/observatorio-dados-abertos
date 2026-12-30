@@ -1,0 +1,40 @@
+# Testes automáticos a cada envio, no Linux (onde o observatório roda) e no Windows.
+# Os testes não acessam a internet: as respostas dos servidores são simuladas.
+name: Testes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Python 3.13 no ${{ matrix.sistema }}
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v7
+
+      - name: Instalar o Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar o observatório e as ferramentas de teste
+        run: pip install -e ".[dev]"
+
+      - name: Conferir o estilo do código (ruff)
+        run: ruff check src tests
+
+      - name: Rodar os testes (pytest)
+        run: pytest -q

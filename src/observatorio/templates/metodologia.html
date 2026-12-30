@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block titulo %}Metodologia{% endblock %}
+{% block conteudo %}
+<article class="texto">
+  <h1>Metodologia</h1>
+  <p class="lide">Como o observatório coleta os dados, o que cada indicador mede e quais são os limites da medição.</p>
+
+  <h2>Portais monitorados</h2>
+  <p>Todos usam o CKAN, o software de catálogo de dados mais comum no setor público, e respondem à API sem chave de acesso. O portal federal dados.gov.br ficou de fora porque a API dele exige cadastro.</p>
+  <ul>
+    {% for p in portais|sort(attribute="nome") %}<li><a href="{{ p.url }}">{{ p.nome }}</a>: {{ p.orgao }} ({{ p.esfera|lower }})</li>{% endfor %}
+  </ul>
+
+  <h2>Como funciona a coleta</h2>
+  <ol>
+    <li><strong>Metadados.</strong> Todo dia, às 7h, o GitHub Actions pede a lista completa de conjuntos de cada portal pela API <code>package_search</code> do CKAN.</li>
+    <li><strong>Histórico.</strong> Os metadados entram num lakehouse em Apache Iceberg. As tabelas de conjuntos e de arquivos guardam todas as versões (SCD tipo 2): quando um campo muda, a versão antiga é fechada e a nova passa a valer. O JSON original de cada conjunto novo ou alterado também é guardado, para que as regras possam ser reaplicadas.</li>
+    <li><strong>Verificação dos arquivos.</strong> Para cada conjunto, o observatório escolhe o arquivo principal: o mais recente, de preferência em formato de dados (Parquet, CSV, JSON). Esse arquivo é conferido todo dia nos conjuntos diários e pelo menos uma vez por semana nos demais.</li>
+    <li><strong>Leitura das colunas.</strong> Em arquivos CSV, Parquet e ZIP, o observatório lê só o pedaço do arquivo onde estão as colunas, com pedidos HTTP de trechos (<code>Range</code>): o começo de um CSV, o rodapé de um Parquet ou o índice de um ZIP. Quando as colunas mudam de um arquivo para outro, isso vira uma mudança no painel.</li>
+    <li><strong>Indicadores.</strong> Os indicadores de cada conjunto e de cada portal são calculados com DuckDB e publicados neste painel, que é um site estático no GitHub Pages.</li>
+  </ol>
+
+  <h2>As quatro dimensões</h2>
+  <h3>Atualizados</h3>
+  <p>A data da última atualização vem da melhor evidência disponível, nesta ordem:</p>
+  <ol>
+    <li>nas séries temporais do Banco Central (SGS), a data do último valor da série, pedida à API;</li>
+    <li>a data do arquivo principal informada pelo servidor (cabeçalho <code>Last-Modified</code>);</li>
+    <li>a data do arquivo mais recente registrada no portal;</li>
+    <li>a data da última alteração dos metadados.</li>
+  </ol>
+  <p>Quando o conjunto é servido por uma API, e não por arquivos, a data registrada para o recurso é a do cadastro do endereço. Nesses casos vale a data mais recente registrada no portal.</p>
+  <p>A periodicidade declarada pelo portal (diária, mensal etc.) define o prazo. Quando o texto cita mais de uma, vale a mais longa.</p>
+  <table class="tabela tabela-compacta">
+    <thead><tr><th scope="col">Periodicidade declarada</th><th scope="col" class="num">Atrasado depois de</th><th scope="col" class="num">Séries do SGS</th></tr></thead>
+    <tbody>
+      <tr><td>Diária</td><td class="num">4 dias</td><td class="num">7 dias</td></tr>
+      <tr><td>Semanal</td><td class="num">14 dias</td><td class="num">21 dias</td></tr>
+      <tr><td>Quinzenal</td><td class="num">30 dias</td><td class="num">45 dias</td></tr>
+      <tr><td>Mensal</td><td class="num">62 dias</td><td class="num">93 dias</td></tr>
+      <tr><td>Trimestral</td><td class="num">184 dias</td><td class="num">276 dias</td></tr>
+      <tr><td>Semestral</td><td class="num">366 dias</td><td class="num">549 dias</td></tr>
+      <tr><td>Anual</td><td class="num">732 dias</td><td class="num">1.098 dias</td></tr>
+    </tbody>
+  </table>
+  <p>O prazo é o dobro da periodicidade, com folga mínima de 3 dias. Nas séries do SGS a data é a do período de referência do dado, que sai semanas depois; por isso o prazo é de três períodos. Conjuntos sem periodicidade regular ("sob demanda", "por evento" ou não informada) contam como atualizados se mudaram nos últimos 12 meses.</p>
+
+  <h3>No ar</h3>
+  <p>O arquivo principal respondeu com sucesso à última verificação. As respostas são classificadas assim:</p>
+  <ul>
+    <li><strong>No ar:</strong> o servidor entregou o arquivo (respostas 2xx e 3xx).</li>
+    <li><strong>Fora do ar:</strong> arquivo não encontrado (404 ou 410), endereço inexistente, endereço inválido, ou uma página HTML no lugar de um arquivo de dados.</li>
+    <li><strong>Erro no servidor:</strong> respostas 5xx. Também conta como fora do ar.</li>
+    <li><strong>Inconclusivo:</strong> acesso negado (401, 403), limite de acessos (429), tempo esgotado ou certificado HTTPS que não pôde ser validado. Esses casos não entram no percentual, porque podem ser bloqueios ao próprio observatório, que roda em servidores fora do Brasil.</li>
+  </ul>
+  <p>O observatório se identifica no cabeçalho <code>User-Agent</code>, respeita o <code>robots.txt</code>, faz no máximo dois pedidos simultâneos por servidor e usa <code>HEAD</code> ou pedidos de trechos, sem baixar arquivos inteiros.</p>
+
+  <h3>Abertos</h3>
+  <p>Licença aberta segundo a <a href="https://opendefinition.org/licenses/">Open Definition</a> (por exemplo CC-BY ou ODbL) e pelo menos um arquivo em formato aberto e estruturado: CSV, TXT, JSON, GeoJSON, XML, Parquet, ODS ou OData. É a terceira estrela da <a href="https://5stardata.info/pt-BR/">escala de cinco estrelas</a> de Tim Berners-Lee. Um ZIP conta como aberto quando o observatório confere que ele contém um CSV ou TXT.</p>
+
+  <h3>Documentados</h3>
+  <p>A página do conjunto tem uma descrição com pelo menos 40 caracteres e informa a periodicidade de atualização.</p>
+
+  <h3>Índice</h3>
+  <p>Média simples das quatro dimensões, de 0 a 100. Quando ainda não há verificação de arquivos, o índice usa as outras três.</p>
+
+  <h2>Limitações</h2>
+  <ul>
+    <li>A periodicidade é a que o portal declara. Um conjunto que nunca declarou periodicidade não pode estar "atrasado", só "parado há mais de 12 meses".</li>
+    <li>Nos serviços de API do Banco Central que não são séries do SGS, não há como saber a data do dado mais novo; vale a data registrada no portal.</li>
+    <li>Só o arquivo principal de cada conjunto é verificado. Arquivos antigos do mesmo conjunto podem estar fora do ar sem aparecer aqui.</li>
+    <li>Alguns portais publicam cada mês como um conjunto separado e declaram periodicidade mensal em cada um. Esses conjuntos aparecem como atrasados, porque a periodicidade declarada não combina com um conjunto que não muda mais.</li>
+    <li>Alguns portais bloqueiam acessos automatizados. Nos dias em que a API de um portal não responde, o painel mantém os números da última coleta bem-sucedida e mostra um aviso.</li>
+    <li>O Banco Central tem a maioria dos conjuntos. Por isso o ranking compara portais, e não a soma de todos os conjuntos.</li>
+  </ul>
+
+  <h2>Dados abertos do próprio observatório</h2>
+  <p>A tabela de conjuntos está em <a href="dados/conjuntos.csv">CSV</a>, <a href="dados/conjuntos.parquet">Parquet</a> e <a href="dados/conjuntos.json">JSON</a>. O histórico diário dos indicadores está em <a href="dados/historico.json">historico.json</a>, e o lakehouse completo, em Apache Iceberg, fica nos <a href="{{ URL_PROJETO }}/releases/tag/dados">releases do repositório</a>.</p>
+</article>
+{% endblock %}

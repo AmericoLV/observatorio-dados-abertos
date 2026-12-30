@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block titulo %}Conjuntos{% endblock %}
+{% block conteudo %}
+<section class="abertura">
+  <h1>Todos os conjuntos</h1>
+  <p class="lide">Os {{ totais.n_conjuntos|numero }} conjuntos monitorados, com a situação de cada um na coleta de {{ data_coleta|data_br }}. Os dados desta tabela também estão em <a href="dados/conjuntos.csv">CSV</a>, <a href="dados/conjuntos.parquet">Parquet</a> e <a href="dados/conjuntos.json">JSON</a>.</p>
+</section>
+
+<form class="filtros" id="filtros" role="search" onsubmit="return false">
+  <label>Procurar<input type="search" id="busca" placeholder="Nome do conjunto ou organização" autocomplete="off"></label>
+  <label>Portal
+    <select id="filtro-portal">
+      <option value="">Todos</option>
+      {% for p in portais|sort(attribute="nome") %}<option value="{{ p.id }}">{{ p.nome }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Atualização
+    <select id="filtro-situacao">
+      <option value="">Todas</option>
+      {% for chave, rotulo in SITUACOES.items() %}<option value="{{ chave }}">{{ rotulo }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Arquivo principal
+    <select id="filtro-resultado">
+      <option value="">Todos</option>
+      {% for chave, rotulo in RESULTADOS.items() %}<option value="{{ chave }}">{{ rotulo }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Ordenar por
+    <select id="ordem">
+      <option value="dias">Mais tempo sem atualização</option>
+      <option value="titulo">Nome (A a Z)</option>
+      <option value="recentes">Atualizados há menos tempo</option>
+    </select>
+  </label>
+</form>
+
+<p class="contagem" id="contagem" aria-live="polite">Carregando…</p>
+<div class="rolagem">
+  <table class="tabela" id="tabela-conjuntos">
+    <thead>
+      <tr>
+        <th scope="col">Conjunto</th>
+        <th scope="col">Portal</th>
+        <th scope="col">Periodicidade</th>
+        <th scope="col">Última atualização</th>
+        <th scope="col">Atualização</th>
+        <th scope="col">Arquivo principal</th>
+        <th scope="col" class="num">Estrelas</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+<nav class="paginacao" aria-label="Páginas">
+  <button type="button" id="anterior">Anterior</button>
+  <span id="pagina-atual"></span>
+  <button type="button" id="proxima">Próxima</button>
+</nav>
+<noscript><p class="aviso">Esta tabela precisa de JavaScript. Os mesmos dados estão em <a href="dados/conjuntos.csv">CSV</a>.</p></noscript>
+<script>
+  window.OBSERVATORIO = {
+    portais: {{ nomes|tojson }},
+    situacoes: {{ SITUACOES|tojson }},
+    resultados: {{ RESULTADOS|tojson }},
+    fontes: {{ FONTES|tojson }}
+  };
+</script>
+<script src="assets/conjuntos.js" defer></script>
+{% endblock %}

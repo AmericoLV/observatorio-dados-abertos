@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "observatorio-dados-abertos"
+version = "0.1.0"
+description = "Confere todo dia a saúde de portais brasileiros de dados abertos e publica os resultados num painel."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Américo Lucas Pereira Vilefort" }]
+dependencies = [
+  "pyiceberg[sql-sqlite,pyarrow,pyiceberg-core]==0.12.0",
+  "fsspec>=2024.6",
+  "duckdb>=1.3",
+  "requests>=2.32",
+  "jinja2>=3.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+observatorio = "observatorio.__main__:main"
+
+[project.urls]
+Painel = "https://americolv.github.io/observatorio-dados-abertos/"
+Repositorio = "https://github.com/AmericoLV/observatorio-dados-abertos"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+observatorio = ["portais.toml", "templates/*.html", "estaticos/*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore:Delete operation did not match any records"]

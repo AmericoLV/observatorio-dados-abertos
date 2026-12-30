@@ -1,0 +1,179 @@
+# Observatório dos Dados Abertos
+
+[![Testes](https://github.com/AmericoLV/observatorio-dados-abertos/actions/workflows/testes.yml/badge.svg)](https://github.com/AmericoLV/observatorio-dados-abertos/actions/workflows/testes.yml)
+[![Observatório](https://github.com/AmericoLV/observatorio-dados-abertos/actions/workflows/observatorio.yml/badge.svg)](https://github.com/AmericoLV/observatorio-dados-abertos/actions/workflows/observatorio.yml)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
+
+Todo dia, às 7h, este projeto confere a saúde de 7 portais públicos brasileiros de dados abertos e publica o resultado num painel:
+
+### [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/)
+
+Para cada um dos cerca de 5.700 conjuntos de dados, o observatório responde a quatro perguntas:
+
+| Dimensão | Pergunta |
+| --- | --- |
+| **Atualizados** | O conjunto cumpre a periodicidade que o próprio portal declara? |
+| **No ar** | O arquivo mais recente do conjunto ainda está disponível? |
+| **Abertos** | A licença é aberta e há um arquivo em formato aberto, como CSV, JSON ou Parquet? |
+| **Documentados** | A página tem descrição e informa de quanto em quanto tempo os dados mudam? |
+
+Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o histórico fica num lakehouse em Apache Iceberg guardado nos releases do repositório e o painel é um site estático no GitHub Pages.
+
+![Painel do observatório](docs/painel.png)
+
+## Portais monitorados
+
+| Portal | Órgão | Esfera |
+| --- | --- | --- |
+| [dados.ons.org.br](https://dados.ons.org.br) | Operador Nacional do Sistema Elétrico | Federal |
+| [dados.cvm.gov.br](https://dados.cvm.gov.br) | Comissão de Valores Mobiliários | Federal |
+| [dadosabertos.aneel.gov.br](https://dadosabertos.aneel.gov.br) | Agência Nacional de Energia Elétrica | Federal |
+| [dadosabertos.bcb.gov.br](https://dadosabertos.bcb.gov.br) | Banco Central do Brasil | Federal |
+| [dados.mg.gov.br](https://dados.mg.gov.br) | Governo de Minas Gerais | Estadual |
+| [dadosabertos.sp.gov.br](https://dadosabertos.sp.gov.br) | Governo de São Paulo | Estadual |
+| [dados.pbh.gov.br](https://dados.pbh.gov.br) | Prefeitura de Belo Horizonte | Municipal |
+
+Todos usam o [CKAN](https://ckan.org) e respondem à API sem chave. O portal federal dados.gov.br ficou de fora porque a API dele exige cadastro. Para incluir outro portal CKAN, basta acrescentar um bloco em [`src/observatorio/portais.toml`](src/observatorio/portais.toml).
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    subgraph Fontes["7 portais CKAN"]
+        API["API package_search"]
+        ARQ["Arquivos dos conjuntos<br/>CSV, Parquet, ZIP, APIs"]
+    end
+    subgraph Actions["GitHub Actions, todo dia às 7h"]
+        COL["Coleta e normalização<br/>Python"]
+        VER["Verificação dos arquivos<br/>HEAD e leitura por trechos"]
+        IND["Indicadores<br/>DuckDB"]
+        PAI["Painel estático<br/>Jinja2"]
+    end
+    subgraph Lake["Lakehouse Apache Iceberg<br/>PyIceberg + catálogo SQLite"]
+        B["Bronze: bruto_conjuntos"]
+        P["Prata: conjuntos e recursos (SCD 2),<br/>verificacoes, esquemas, eventos"]
+        O["Ouro: indicadores_diarios"]
+    end
+    API --> COL --> B --> P
+    ARQ --> VER --> P
+    P --> IND --> O --> PAI
+    PAI --> GP["GitHub Pages"]
+    Lake <-->|"restaura e guarda<br/>a cada execução"| REL["Release 'dados'"]
+```
+
+## O que acontece a cada execução
+
+1. **Coleta.** O workflow pede a lista completa de conjuntos de cada portal pela API `package_search`, em páginas de 500, em ordem fixa por nome, com uma pausa entre as páginas. Um portal que falha não interrompe os outros.
+2. **Camada bruta (bronze).** O JSON original de cada conjunto novo ou alterado vai para a tabela `bruto_conjuntos`. Se uma regra mudar, dá para reprocessar a camada prata a partir dele.
+3. **Histórico (SCD tipo 2).** As tabelas `conjuntos` e `recursos` guardam todas as versões, com `valido_de`, `valido_ate` e `atual`. Tudo acontece numa única transação Iceberg: a partição `atual=true` do portal é regravada e as versões fechadas são acrescentadas na partição `atual=false`.
+4. **Verificação dos arquivos.** Cada conjunto tem um arquivo principal, o mais recente, de preferência em formato de dados. Ele é conferido todo dia nos conjuntos diários e pelo menos uma vez por semana nos demais. Nas séries temporais do Banco Central (SGS), o observatório pede à API só o último valor, que também mostra a data do dado mais novo.
+5. **Colunas.** Em CSV, Parquet e ZIP, o observatório lê só o trecho do arquivo onde ficam as colunas, com pedidos HTTP `Range`: o começo do CSV, o rodapé do Parquet ou o índice do ZIP e o começo do CSV dentro dele. Quando as colunas mudam de um arquivo para o outro, isso vira um evento.
+6. **Indicadores (ouro).** O DuckDB calcula os indicadores de cada conjunto, organização e portal. O resumo do dia vai para `indicadores_diarios`.
+7. **Manutenção.** Snapshots com mais de 30 dias expiram, e os arquivos que nenhum snapshot usa são apagados, para o lakehouse não crescer sem controle.
+8. **Painel.** O site é gerado com Jinja2 e não depende de nenhum serviço externo. A tabela de conjuntos também é publicada em CSV, Parquet e JSON.
+
+## Tabelas do lakehouse
+
+| Tabela | Camada | O que guarda | Partição |
+| --- | --- | --- | --- |
+| `bruto_conjuntos` | Bronze | JSON original de cada conjunto novo ou alterado | mês da coleta |
+| `conjuntos` | Prata | Uma linha por versão de cada conjunto (SCD tipo 2) | `atual`, `portal` |
+| `recursos` | Prata | Uma linha por versão de cada arquivo (SCD tipo 2) | `atual`, `portal` |
+| `verificacoes` | Prata | Cada verificação de arquivo: status HTTP, tempo, tamanho, data no servidor | mês da verificação |
+| `esquemas` | Prata | As colunas de cada arquivo, sempre que mudam | sem partição |
+| `eventos` | Prata | Conjuntos novos e removidos, arquivos que saíram ou voltaram ao ar, colunas que mudaram | mês do evento |
+| `indicadores_diarios` | Ouro | Os indicadores de cada portal, um registro por dia | sem partição |
+
+## Decisões de engenharia
+
+- **Custo zero.** O GitHub Actions é gratuito em repositório público e o GitHub Pages hospeda o painel. Não há conta de nuvem nem cartão de crédito envolvidos.
+- **Lakehouse guardado no release.** O lakehouse vai e volta entre as execuções como um arquivo compactado no release `dados`. Ficam as 7 cópias mais recentes, e cada uma é enviada antes de as antigas serem apagadas.
+- **Histórico sem cluster.** O SCD tipo 2 é feito com o PyIceberg, sem Spark: regravar a partição atual de um portal e acrescentar as versões fechadas na mesma transação mantém as duas partes consistentes mesmo se a execução cair no meio.
+- **Leitura parcial de arquivos.** A classe `ArquivoRemoto` baixa só os blocos de 256 KB que o leitor pede. Com ela, o `pyarrow` lê o esquema de um Parquet de 15 MB baixando só o começo e o fim do arquivo, e o `zipfile` lê o cabeçalho de um CSV dentro de um ZIP.
+- **Educação com os servidores.** O observatório se identifica no `User-Agent`, respeita o `robots.txt`, faz no máximo dois pedidos simultâneos por servidor e lê só os trechos de que precisa, em vez de baixar os arquivos inteiros.
+- **Proteção contra coletas ruins.** Se um portal devolver menos da metade dos conjuntos da coleta anterior, a coleta do dia é descartada, para que uma falha da API não pareça uma remoção em massa.
+- **Classificação conservadora.** Acesso negado, limite de acessos, tempo esgotado e erro de certificado contam como "inconclusivo" e ficam fora do percentual de arquivos no ar, porque podem ser bloqueios ao próprio observatório, que roda em servidores fora do Brasil.
+- **Testes sem internet.** Os 66 testes simulam as respostas dos servidores, inclusive os pedidos por trechos, e rodam no Linux e no Windows a cada envio.
+
+A [metodologia completa](https://americolv.github.io/observatorio-dados-abertos/metodologia.html) explica as regras de cada indicador e os limites da medição.
+
+## Como rodar no seu computador
+
+Precisa do Python 3.11 ou mais novo.
+
+```bash
+git clone https://github.com/AmericoLV/observatorio-dados-abertos.git
+cd observatorio-dados-abertos
+python -m venv .venv
+source .venv/bin/activate        # no Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+
+pytest -q                                                            # testes
+python -m observatorio executar --portais cvm,mg --limite-verificacoes 100
+python -m http.server 8000 --bind 127.0.0.1 --directory site          # abra http://127.0.0.1:8000
+```
+
+Sem `--portais`, a coleta passa pelos 7 portais e leva alguns minutos. O lakehouse fica em `dados/lakehouse` e o painel em `site`. O comando `python -m observatorio painel` gera o painel de novo a partir do lakehouse, sem coletar nada.
+
+## Como consultar os dados
+
+A tabela de conjuntos do dia está publicada em Parquet, e o DuckDB lê direto do painel:
+
+```sql
+SELECT portal, situacao, count(*) AS conjuntos
+FROM 'https://americolv.github.io/observatorio-dados-abertos/dados/conjuntos.parquet'
+GROUP BY ALL
+ORDER BY portal, conjuntos DESC;
+```
+
+O lakehouse completo, com o histórico, pode ser lido com o PyIceberg depois de uma execução local:
+
+```python
+from pyiceberg.expressions import EqualTo
+from observatorio.lakehouse import Lakehouse
+
+lakehouse = Lakehouse("dados/lakehouse")
+versoes = lakehouse.ler("conjuntos", EqualTo("portal", "cvm")).to_pylist()   # todas as versões, com o histórico
+tabela = lakehouse.tabela("indicadores_diarios")
+for snapshot in tabela.metadata.snapshots:                 # viagem no tempo do Iceberg
+    print(snapshot.snapshot_id, tabela.scan(snapshot_id=snapshot.snapshot_id).to_arrow().num_rows)
+```
+
+As cópias diárias do lakehouse de produção ficam no [release `dados`](https://github.com/AmericoLV/observatorio-dados-abertos/releases/tag/dados). Os caminhos gravados nos metadados do Iceberg apontam para `/tmp/observatorio`, a pasta usada no GitHub Actions; para abrir uma cópia, extraia o arquivo nessa pasta num Linux.
+
+## Estrutura do repositório
+
+```text
+src/observatorio/
+├── portais.toml       portais monitorados
+├── ckan.py            coleta dos metadados pela API do CKAN
+├── normalizacao.py    periodicidade, formatos, licenças e arquivo principal
+├── rede.py            sessão HTTP, limite por servidor, robots.txt e leitura por trechos
+├── esquema.py         colunas de CSV, Parquet e ZIP remotos
+├── verificacao.py     verificação dos arquivos e escolha do que verificar no dia
+├── lakehouse.py       tabelas Iceberg, SCD tipo 2 e manutenção
+├── indicadores.py     indicadores de cada conjunto e agregados em DuckDB
+├── pipeline.py        uma execução completa, do começo ao fim
+├── site.py            geração do painel
+├── templates/         páginas HTML (Jinja2)
+└── estaticos/         CSS, JavaScript e ícone
+tests/                 testes com pytest, sem acesso à internet
+.github/workflows/     testes a cada envio e execução diária do observatório
+```
+
+## Limitações
+
+- A periodicidade é a que o portal declara. Um conjunto que nunca declarou periodicidade não pode estar atrasado; conta como atualizado se mudou nos últimos 12 meses.
+- Só o arquivo principal de cada conjunto é verificado.
+- Nas APIs que não são séries do SGS, não há como saber a data do dado mais novo; vale a data registrada no portal.
+- Alguns portais bloqueiam acessos automatizados. Nesses dias, o painel mantém os números da última coleta bem-sucedida e mostra um aviso.
+
+## Licença
+
+O código está sob a [licença MIT](LICENSE). Os dados coletados continuam sob as licenças de cada portal.
+
+---
+
+## English summary
+
+**Open Data Observatory** checks the health of 7 Brazilian government open data portals (about 5,700 datasets) every day and publishes the results at [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/). For each dataset it measures whether it is **up to date** against the publisher's own declared frequency, whether its main file is **online**, whether it is **open** (open license and open format) and whether it is **documented**. A scheduled GitHub Actions workflow collects CKAN metadata, keeps full history in an **Apache Iceberg** lakehouse (PyIceberg with a SQLite catalog, bronze/silver/gold layers, SCD type 2 written as a single Iceberg transaction), checks files with HTTP `HEAD` and `Range` requests (reading only a CSV header, a Parquet footer or a ZIP index), computes indicators with **DuckDB** and publishes a static dashboard on GitHub Pages. The lakehouse is persisted between runs as a GitHub release asset, so the whole project runs at no cost.

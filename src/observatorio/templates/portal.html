@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block titulo %}{{ portal.nome }}{% endblock %}
+{% macro barra(valor, rotulo, explicacao) -%}
+<div class="medida medida-larga">
+  <span class="medida-rotulo">{{ rotulo }}<span class="sub">{{ explicacao }}</span></span>
+  <span class="barra" aria-hidden="true"><span style="width: {{ ((valor or 0) * 100)|round(1) }}%"></span></span>
+  <span class="medida-valor">{{ valor|porcentagem }}</span>
+</div>
+{%- endmacro %}
+{% block conteudo %}
+<nav class="trilha" aria-label="Você está em"><a href="index.html">Visão geral</a> <span aria-hidden="true">›</span> {{ portal.nome }}</nav>
+<section class="abertura abertura-portal">
+  <div>
+    <p class="sobretitulo">{{ portal.esfera }} · {{ portal.posicao }}º no ranking</p>
+    <h1>{{ portal.nome }}</h1>
+    <p class="lide">{{ portal.orgao }} · <a href="{{ portal.url }}">{{ portal.url.replace("https://", "") }}</a></p>
+  </div>
+  <div class="placar">
+    <span class="indice indice-enorme indice-{{ portal.indice|nivel }}">{{ portal.indice|round(0)|int }}</span>
+    <span class="sub">índice de 0 a 100</span>
+  </div>
+</section>
+
+{% if portal.falha %}
+<div class="aviso" role="status"><strong>A coleta de hoje falhou:</strong> {{ portal.falha }}. Os números abaixo são os da última coleta bem-sucedida.</div>
+{% endif %}
+
+<section class="painel-duplo">
+  <div class="cartao">
+    <h2>As quatro dimensões</h2>
+    {{ barra(portal.pct_atualizado, "Atualizados", "cumprem a periodicidade ou tiveram atualização em 12 meses") }}
+    {{ barra(portal.pct_no_ar, "No ar", "o arquivo principal respondeu à última verificação") }}
+    {{ barra(portal.pct_aberto, "Abertos", "licença aberta e formato aberto") }}
+    {{ barra(portal.pct_documentado, "Documentados", "descrição e periodicidade informadas") }}
+  </div>
+  <div class="cartao">
+    <h2>Em números</h2>
+    <ul class="fatos fatos-grandes">
+      <li><strong>{{ portal.n_conjuntos|numero }}</strong> conjuntos e <strong>{{ portal.n_recursos|numero }}</strong> arquivos</li>
+      <li><strong>{{ portal.n_com_periodicidade|numero }}</strong> declaram uma periodicidade regular; <strong>{{ portal.pct_em_dia|porcentagem }}</strong> deles estão em dia</li>
+      <li><strong>{{ portal.n_verificados_7d|numero }}</strong> arquivos verificados nos últimos 7 dias; <strong>{{ portal.n_fora_do_ar|numero }}</strong> fora do ar e <strong>{{ portal.n_inconclusivos|numero }}</strong> inconclusivos</li>
+      {% if portal.mediana_dias is not none %}<li>Tempo mediano sem atualização: <strong>{{ portal.mediana_dias|dias }}</strong></li>{% endif %}
+      <li>Licença aberta em <strong>{{ portal.pct_licenca_aberta|porcentagem }}</strong> e formato aberto em <strong>{{ portal.pct_formato_aberto|porcentagem }}</strong> dos conjuntos</li>
+    </ul>
+    <p><a class="botao" href="conjuntos.html?portal={{ portal.id }}">Ver todos os conjuntos deste portal</a></p>
+  </div>
+</section>
+
+<section class="painel-duplo">
+  <div class="cartao">
+    <h2>Periodicidade declarada</h2>
+    <table class="tabela tabela-compacta">
+      <thead><tr><th scope="col">Periodicidade</th><th scope="col" class="num">Conjuntos</th></tr></thead>
+      <tbody>{% for rotulo, total in periodicidades %}<tr><td>{{ rotulo }}</td><td class="num">{{ total|numero }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="cartao">
+    <h2>Estrelas de abertura</h2>
+    <table class="tabela tabela-compacta">
+      <thead><tr><th scope="col">Nível</th><th scope="col" class="num">Conjuntos</th></tr></thead>
+      <tbody>
+        <tr><td>3 estrelas: licença aberta e formato aberto</td><td class="num">{{ estrelas[3]|numero }}</td></tr>
+        <tr><td>2 estrelas: formato estruturado, mas proprietário ou compactado</td><td class="num">{{ estrelas[2]|numero }}</td></tr>
+        <tr><td>1 estrela: licença aberta, sem arquivo estruturado</td><td class="num">{{ estrelas[1]|numero }}</td></tr>
+        <tr><td>Sem estrela: licença fechada ou não informada</td><td class="num">{{ estrelas[0]|numero }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="titulo-atrasados">
+  <h2 id="titulo-atrasados">Conjuntos atrasados</h2>
+  {% if atrasados %}
+  <p class="secao-lide">{{ n_atrasados|numero }} conjuntos passaram do prazo da periodicidade que declaram.{% if n_atrasados > atrasados|length %} A lista mostra os {{ atrasados|length }} mais atrasados.{% endif %}</p>
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Conjunto</th><th scope="col">Periodicidade</th><th scope="col">Última atualização</th><th scope="col" class="num">Dias</th></tr></thead>
+      <tbody>
+        {% for a in atrasados %}
+        <tr>
+          <td><a href="{{ a.url_pagina }}">{{ a.titulo }}</a><span class="sub">{{ a.organizacao }}</span></td>
+          <td>{{ a.periodicidade_rotulo }}</td>
+          <td>{{ a.data_atualizacao|data_br }}<span class="sub">{{ FONTES.get(a.fonte_data, "") }}</span></td>
+          <td class="num">{{ a.dias_sem_atualizacao|numero }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vazio">Nenhum conjunto com periodicidade declarada está atrasado.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="titulo-fora">
+  <h2 id="titulo-fora">Arquivos fora do ar</h2>
+  {% if fora_do_ar %}
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Conjunto</th><th scope="col">Arquivo</th><th scope="col">O que aconteceu</th><th scope="col">Verificado em</th></tr></thead>
+      <tbody>
+        {% for a in fora_do_ar %}
+        <tr>
+          <td><a href="{{ a.url_pagina }}">{{ a.titulo }}</a></td>
+          <td>{% if a.url_principal %}<a href="{{ a.url_principal }}">{{ a.formato_principal }}</a>{% else %}Não informado{% endif %}</td>
+          <td>{{ a.detalhe or RESULTADOS[a.resultado] }}</td>
+          <td>{{ a.verificado_em|data_br }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if n_fora > fora_do_ar|length %}<p class="nota">Mostrando {{ fora_do_ar|length }} de {{ n_fora|numero }}. <a href="conjuntos.html?portal={{ portal.id }}&resultado=quebrado">Ver todos</a>.</p>{% endif %}
+  {% else %}
+  <p class="vazio">Nenhum arquivo verificado está fora do ar.</p>
+  {% endif %}
+  {% if motivos %}
+  <h3>Motivos dos problemas e das verificações inconclusivas</h3>
+  <ul class="motivos">{% for motivo, total in motivos %}<li><span>{{ motivo }}</span><strong>{{ total|numero }}</strong></li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+<section aria-labelledby="titulo-orgs">
+  <h2 id="titulo-orgs">Por organização</h2>
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Organização</th><th scope="col" class="num">Conjuntos</th><th scope="col" class="num">Índice</th><th scope="col" class="num">Atualizados</th><th scope="col" class="num">No ar</th><th scope="col" class="num">Abertos</th><th scope="col" class="num">Documentados</th></tr></thead>
+      <tbody>
+        {% for o in organizacoes %}
+        <tr>
+          <th scope="row">{{ o.organizacao }}</th>
+          <td class="num">{{ o.n_conjuntos|numero }}</td>
+          <td class="num"><span class="indice indice-{{ o.indice|nivel }}">{{ o.indice|round(0)|int }}</span></td>
+          <td class="num">{{ o.pct_atualizado|porcentagem }}</td>
+          <td class="num">{{ o.pct_no_ar|porcentagem }}</td>
+          <td class="num">{{ o.pct_aberto|porcentagem }}</td>
+          <td class="num">{{ o.pct_documentado|porcentagem }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="titulo-mudancas">
+  <h2 id="titulo-mudancas">Mudanças dos últimos 30 dias</h2>
+  {% if eventos_portal %}
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Data</th><th scope="col">O que aconteceu</th><th scope="col">Conjunto</th><th scope="col">Detalhe</th></tr></thead>
+      <tbody>
+        {% for e in eventos_portal %}
+        <tr>
+          <td>{{ e.data|data_br }}</td>
+          <td><span class="selo selo-{{ e.tipo }}">{{ TIPOS_DE_EVENTO[e.tipo] }}</span></td>
+          <td>{% if e.url_pagina %}<a href="{{ e.url_pagina }}">{{ e.titulo or "Não informado" }}</a>{% else %}{{ e.titulo or "Não informado" }}{% endif %}</td>
+          <td>{{ e.detalhe or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vazio">Nenhuma mudança registrada nos últimos 30 dias.</p>
+  {% endif %}
+</section>
+{% endblock %}

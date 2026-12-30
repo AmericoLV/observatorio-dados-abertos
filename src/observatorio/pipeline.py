@@ -1,0 +1,265 @@
+"""Uma execução completa: coleta, histórico, verificações, indicadores e painel."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+import requests
+from pyiceberg.expressions import EqualTo
+
+from . import ckan, indicadores, site
+from .config import FUSO, carregar_portais
+from .lakehouse import Lakehouse
+from .normalizacao import converter_pacote, escolher_principal
+from .rede import criar_sessao
+from .verificacao import classificar_excecao, descrever_status, escolher_alvos, verificar_todos
+
+log = logging.getLogger(__name__)
+
+FORA_DO_AR = ("quebrado", "erro_servidor")
+COLUNAS_RECURSO = ("portal", "conjunto_id", "recurso_id", "nome", "formato", "url", "criado_em", "modificado_em",
+                   "posicao")
+
+
+@dataclass
+class Opcoes:
+    lakehouse: Path
+    site: Path | None = None
+    portais: list[str] | None = None
+    limite_verificacoes: int = 2500
+    verificar: bool = True
+    tempo_maximo_verificacoes: float = 25 * 60
+    trabalhadores: int = 12
+    por_servidor: int = 2
+
+
+def _por_conjunto(linhas: list[dict]) -> dict[tuple[str, str], list[dict]]:
+    grupos: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for linha in linhas:
+        grupos[(linha["portal"], linha["conjunto_id"])].append(linha)
+    return grupos
+
+
+def _mais_recente(linhas: list[dict], coluna: str) -> dict[tuple[str, str], dict]:
+    recentes: dict[tuple[str, str], dict] = {}
+    for linha in linhas:
+        chave = (linha["portal"], linha["conjunto_id"])
+        if chave not in recentes or linha[coluna] > recentes[chave][coluna]:
+            recentes[chave] = linha
+    return recentes
+
+
+def descrever_falha(erro: Exception) -> str:
+    """Explica em português por que a coleta de um portal falhou."""
+    if isinstance(erro, requests.HTTPError) and erro.response is not None:
+        return f"a API do portal respondeu com erro: {descrever_status(erro.response.status_code)}"
+    if isinstance(erro, requests.RequestException):
+        return f"a API do portal não respondeu: {classificar_excecao(erro)[1]}"
+    return f"erro inesperado na coleta ({type(erro).__name__})"
+
+
+def _diferenca_de_colunas(antes: list[str], depois: list[str]) -> str:
+    entraram = [c for c in depois if c not in antes]
+    sairam = [c for c in antes if c not in depois]
+    partes = []
+    if entraram:
+        partes.append("entraram " + ", ".join(entraram[:8]) + (" e outras" if len(entraram) > 8 else ""))
+    if sairam:
+        partes.append("saíram " + ", ".join(sairam[:8]) + (" e outras" if len(sairam) > 8 else ""))
+    return "; ".join(partes) or "a ordem ou o tipo das colunas mudou"
+
+
+def executar(opcoes: Opcoes) -> dict:
+    inicio = time.monotonic()
+    agora = dt.datetime.now(dt.UTC)
+    hoje = agora.astimezone(FUSO).date()
+    portais = [p for p in carregar_portais() if not opcoes.portais or p.id in opcoes.portais]
+    lakehouse = Lakehouse(opcoes.lakehouse)
+    sessao = criar_sessao(tentativas=4)  # a coleta insiste mais: sem ela, o portal fica sem dados no dia
+    sessao_verificacao = criar_sessao(tentativas=1)  # um servidor lento não pode travar as outras verificações
+    resumo: dict = {"inicio": agora.isoformat(), "data": hoje.isoformat(), "portais": {}}
+
+    # 1. Coleta dos metadados -------------------------------------------------------------
+    anteriores = Counter(lakehouse.ler("conjuntos", EqualTo("atual", True), ("portal",)).column("portal").to_pylist())
+    conjuntos: list[dict] = []
+    recursos: list[dict] = []
+    pacotes: dict[tuple[str, str], dict] = {}
+    coletados: set[str] = set()
+    for portal in portais:
+        marca = time.monotonic()
+        try:
+            lote = ckan.coletar_pacotes(portal, sessao)
+        except Exception as erro:  # noqa: BLE001 - um portal fora do ar não pode parar os outros
+            log.error("%s: falha na coleta: %s", portal.id, erro)
+            resumo["portais"][portal.id] = {"erro": descrever_falha(erro)}
+            continue
+        if anteriores[portal.id] and len(lote) < 0.5 * anteriores[portal.id]:
+            texto = f"a API devolveu {len(lote)} conjuntos, contra {anteriores[portal.id]} na coleta anterior"
+            log.error("%s: %s; a coleta de hoje foi descartada", portal.id, texto)
+            resumo["portais"][portal.id] = {"erro": texto}
+            continue
+        for pacote in lote:
+            conjunto, seus_recursos = converter_pacote(portal, pacote)
+            conjuntos.append(conjunto)
+            recursos.extend(seus_recursos)
+            pacotes[(portal.id, conjunto["conjunto_id"])] = pacote
+        coletados.add(portal.id)
+        resumo["portais"][portal.id] = {"conjuntos": len(lote), "segundos_coleta": round(time.monotonic() - marca, 1)}
+        log.info("%s: %d conjuntos coletados", portal.id, len(lote))
+
+    # 2. Histórico (SCD tipo 2) e camada bruta --------------------------------------------
+    eventos: list[dict] = []
+    titulos = {(c["portal"], c["conjunto_id"]): c["titulo"] for c in conjuntos}
+    if coletados:
+        mudancas = lakehouse.atualizar_historico("conjuntos", conjuntos, coletados, hoje)
+        mudancas_recursos = lakehouse.atualizar_historico("recursos", recursos, coletados, hoje)
+        # Camada bruta: o JSON original de cada conjunto novo ou alterado, para reprocessar se uma regra mudar.
+        modificados = {(c["portal"], c["conjunto_id"]): c["modificado_em"] for c in conjuntos}
+        lakehouse.anexar("bruto_conjuntos", [
+            {"portal": chave[0], "conjunto_id": chave[1], "coletado_em": agora, "modificado_em": modificados[chave],
+             "json": json.dumps(pacotes[chave], ensure_ascii=False)}
+            for chave in mudancas.novos + mudancas.alterados
+        ])
+        for chave in mudancas.novos:
+            if anteriores[chave[0]]:  # no primeiro dia de um portal, tudo é novo: não vira evento
+                eventos.append({"data": hoje, "registrado_em": agora, "portal": chave[0], "conjunto_id": chave[1],
+                                "titulo": titulos.get(chave), "tipo": "conjunto_novo", "detalhe": None})
+        for anterior in mudancas.removidos:
+            eventos.append({"data": hoje, "registrado_em": agora, "portal": anterior["portal"],
+                            "conjunto_id": anterior["conjunto_id"], "titulo": anterior.get("titulo"),
+                            "tipo": "conjunto_removido", "detalhe": None})
+        resumo["historico"] = {
+            "conjuntos_novos": len(mudancas.novos), "conjuntos_alterados": len(mudancas.alterados),
+            "conjuntos_removidos": len(mudancas.removidos), "recursos_novos": len(mudancas_recursos.novos),
+            "recursos_alterados": len(mudancas_recursos.alterados),
+            "recursos_removidos": len(mudancas_recursos.removidos),
+        }
+
+    # 3. Estado atual de todos os portais (inclusive os que falharam hoje) -----------------
+    atuais, principais = _estado_atual(lakehouse, portais)
+    for conjunto in atuais:
+        titulos.setdefault((conjunto["portal"], conjunto["conjunto_id"]), conjunto["titulo"])
+
+    # 4. Verificações ------------------------------------------------------------------------
+    ultimas = _ultimas_verificacoes(lakehouse, agora)
+    if opcoes.verificar:
+        historico_verificacoes = {
+            chave: (indicadores.dia_local(linha["verificado_em"]), linha["url"]) for chave, linha in ultimas.items()
+        }
+        alvos = escolher_alvos(atuais, principais, historico_verificacoes, hoje, opcoes.limite_verificacoes)
+        log.info("verificando %d arquivos", len(alvos))
+        marca = time.monotonic()
+        resultados = verificar_todos(alvos, sessao_verificacao, trabalhadores=opcoes.trabalhadores,
+                                     por_servidor=opcoes.por_servidor,
+                                     tempo_maximo=opcoes.tempo_maximo_verificacoes)
+        lakehouse.anexar("verificacoes", [r.como_linha() for r in resultados])
+        esquemas_anteriores = _mais_recente(lakehouse.ler("esquemas").to_pylist(), "verificado_em")
+        novos_esquemas = []
+        for resultado in resultados:
+            chave = (resultado.portal, resultado.conjunto_id)
+            anterior = ultimas.get(chave)
+            if anterior and anterior["resultado"] == "ok" and resultado.resultado in FORA_DO_AR:
+                eventos.append({"data": hoje, "registrado_em": agora, "portal": chave[0], "conjunto_id": chave[1],
+                                "titulo": titulos.get(chave), "tipo": "arquivo_fora_do_ar",
+                                "detalhe": resultado.detalhe})
+            elif anterior and anterior["resultado"] in FORA_DO_AR and resultado.resultado == "ok":
+                eventos.append({"data": hoje, "registrado_em": agora, "portal": chave[0], "conjunto_id": chave[1],
+                                "titulo": titulos.get(chave), "tipo": "arquivo_voltou", "detalhe": None})
+            if resultado.esquema:
+                esquema_anterior = esquemas_anteriores.get(chave)
+                if esquema_anterior is None or esquema_anterior["assinatura"] != resultado.esquema.assinatura:
+                    novos_esquemas.append({
+                        "portal": chave[0], "conjunto_id": chave[1], "recurso_id": resultado.recurso_id,
+                        "verificado_em": resultado.verificado_em, "tipo": resultado.esquema.tipo,
+                        "membro": resultado.esquema.membro, "assinatura": resultado.esquema.assinatura,
+                        "colunas": resultado.esquema.colunas, "n_colunas": len(resultado.esquema.colunas),
+                    })
+                    if esquema_anterior is not None:
+                        eventos.append({
+                            "data": hoje, "registrado_em": agora, "portal": chave[0], "conjunto_id": chave[1],
+                            "titulo": titulos.get(chave), "tipo": "colunas_mudaram",
+                            "detalhe": _diferenca_de_colunas(esquema_anterior["colunas"] or [],
+                                                             resultado.esquema.colunas),
+                        })
+            ultimas[chave] = resultado.como_linha()
+        lakehouse.anexar("esquemas", novos_esquemas)
+        contagem = Counter(r.resultado for r in resultados)
+        resumo["verificacoes"] = {"total": len(resultados), "por_resultado": dict(contagem),
+                                  "segundos": round(time.monotonic() - marca, 1)}
+        log.info("verificações concluídas: %s", dict(contagem))
+    lakehouse.anexar("eventos", eventos)
+
+    # 5. Indicadores (camada ouro) ----------------------------------------------------------
+    avaliados, por_portal, por_organizacao = _indicadores(atuais, principais, ultimas, hoje)
+    campos_diarios = ("n_conjuntos", "n_recursos", "pct_atualizado", "pct_em_dia", "pct_no_ar", "pct_aberto",
+                      "pct_documentado", "indice", "n_verificados_7d", "n_fora_do_ar", "n_atrasados",
+                      "n_inconclusivos")
+    lakehouse.substituir_dia("indicadores_diarios", hoje,
+                             [{"data": hoje, "portal": p["portal"], **{c: p[c] for c in campos_diarios}}
+                              for p in por_portal])
+
+    # 6. Manutenção do lakehouse -----------------------------------------------------------
+    resumo["arquivos_removidos_na_manutencao"] = sum(lakehouse.manutencao().values())
+
+    # 7. Painel -------------------------------------------------------------------------------
+    resumo["segundos"] = round(time.monotonic() - inicio, 1)
+    resumo["fim"] = dt.datetime.now(dt.UTC).isoformat()
+    (lakehouse.pasta / "ultima_execucao.json").write_text(json.dumps(resumo, ensure_ascii=False, indent=2,
+                                                                     default=str), encoding="utf-8")
+    if opcoes.site:
+        _publicar(lakehouse, portais, avaliados, por_portal, por_organizacao, hoje, agora, resumo, Path(opcoes.site))
+    return resumo
+
+
+def _estado_atual(lakehouse: Lakehouse, portais) -> tuple[list[dict], dict[tuple[str, str], dict]]:
+    """Versão atual de cada conjunto e o arquivo principal de cada um."""
+    ids = {p.id for p in portais}
+    atuais = [c for c in lakehouse.ler("conjuntos", EqualTo("atual", True)).to_pylist() if c["portal"] in ids]
+    recursos_atuais = lakehouse.ler("recursos", EqualTo("atual", True), COLUNAS_RECURSO).to_pylist()
+    principais = {}
+    for chave, lista in _por_conjunto(recursos_atuais).items():
+        escolhido = escolher_principal(lista)
+        if escolhido:
+            principais[chave] = escolhido
+    return atuais, principais
+
+
+def _ultimas_verificacoes(lakehouse: Lakehouse, agora: dt.datetime) -> dict[tuple[str, str], dict]:
+    verificacoes = lakehouse.ler_desde("verificacoes", "verificado_em", agora - dt.timedelta(days=60)).to_pylist()
+    return _mais_recente(verificacoes, "verificado_em")
+
+
+def _indicadores(atuais, principais, ultimas, hoje):
+    avaliados = [
+        indicadores.avaliar_conjunto(c, principais.get((c["portal"], c["conjunto_id"])),
+                                     ultimas.get((c["portal"], c["conjunto_id"])), hoje)
+        for c in atuais
+    ]
+    por_portal, por_organizacao = indicadores.agregar(avaliados)
+    return avaliados, por_portal, por_organizacao
+
+
+def _publicar(lakehouse, portais, avaliados, por_portal, por_organizacao, hoje, agora, resumo, pasta: Path) -> None:
+    historico = lakehouse.ler("indicadores_diarios").to_pylist()
+    eventos_recentes = lakehouse.ler_desde("eventos", "data", hoje - dt.timedelta(days=30)).to_pylist()
+    site.gerar(pasta, portais, avaliados, por_portal, por_organizacao, historico, eventos_recentes, resumo, agora)
+
+
+def regerar_painel(pasta_lakehouse: Path, pasta_site: Path) -> None:
+    """Gera o painel de novo a partir do lakehouse, sem coletar nada (útil para mudar só o visual)."""
+    lakehouse = Lakehouse(pasta_lakehouse)
+    arquivo = lakehouse.pasta / "ultima_execucao.json"
+    resumo = json.loads(arquivo.read_text(encoding="utf-8")) if arquivo.exists() else {"portais": {}}
+    agora = dt.datetime.fromisoformat(resumo["inicio"]) if resumo.get("inicio") else dt.datetime.now(dt.UTC)
+    hoje = agora.astimezone(FUSO).date()
+    portais = carregar_portais()
+    atuais, principais = _estado_atual(lakehouse, portais)
+    avaliados, por_portal, por_organizacao = _indicadores(atuais, principais, _ultimas_verificacoes(lakehouse, agora),
+                                                          hoje)
+    _publicar(lakehouse, portais, avaliados, por_portal, por_organizacao, hoje, agora, resumo, pasta_site)

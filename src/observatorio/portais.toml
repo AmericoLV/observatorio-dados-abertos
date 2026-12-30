@@ -1,0 +1,51 @@
+# Portais monitorados. Todos usam o CKAN e respondem à API sem chave de acesso.
+# Para incluir um portal, acrescente um bloco [[portal]] com os mesmos campos.
+
+[[portal]]
+id = "ons"
+nome = "ONS"
+orgao = "Operador Nacional do Sistema Elétrico"
+esfera = "Federal"
+url = "https://dados.ons.org.br"
+
+[[portal]]
+id = "cvm"
+nome = "CVM"
+orgao = "Comissão de Valores Mobiliários"
+esfera = "Federal"
+url = "https://dados.cvm.gov.br"
+
+[[portal]]
+id = "aneel"
+nome = "ANEEL"
+orgao = "Agência Nacional de Energia Elétrica"
+esfera = "Federal"
+url = "https://dadosabertos.aneel.gov.br"
+
+[[portal]]
+id = "bcb"
+nome = "Banco Central"
+orgao = "Banco Central do Brasil"
+esfera = "Federal"
+url = "https://dadosabertos.bcb.gov.br"
+
+[[portal]]
+id = "mg"
+nome = "Minas Gerais"
+orgao = "Governo do Estado de Minas Gerais"
+esfera = "Estadual"
+url = "https://dados.mg.gov.br"
+
+[[portal]]
+id = "sp"
+nome = "São Paulo"
+orgao = "Governo do Estado de São Paulo"
+esfera = "Estadual"
+url = "https://dadosabertos.sp.gov.br"
+
+[[portal]]
+id = "pbh"
+nome = "Belo Horizonte"
+orgao = "Prefeitura de Belo Horizonte"
+esfera = "Municipal"
+url = "https://dados.pbh.gov.br"

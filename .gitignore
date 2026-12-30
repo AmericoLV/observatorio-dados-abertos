@@ -1,0 +1,17 @@
+# Ambiente Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Saídas geradas: o lakehouse vai para os releases e o painel para o GitHub Pages
+dados/
+site/
+
+# Sistema
+.DS_Store
+Thumbs.db

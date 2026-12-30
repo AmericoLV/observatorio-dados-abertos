@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block titulo %}Visão geral{% endblock %}
+{% macro barra(valor, rotulo) -%}
+<div class="medida">
+  <span class="medida-rotulo">{{ rotulo }}</span>
+  <span class="barra" aria-hidden="true"><span style="width: {{ ((valor or 0) * 100)|round(1) }}%"></span></span>
+  <span class="medida-valor">{{ valor|porcentagem }}</span>
+</div>
+{%- endmacro %}
+{% block conteudo %}
+<section class="abertura">
+  <p class="sobretitulo">Atualizado em {{ atualizado_em }}</p>
+  <h1>A saúde de {{ portais|length }} portais públicos de dados abertos, conferida todo dia</h1>
+  <p class="lide">O observatório lê os metadados de {{ totais.n_conjuntos|numero }} conjuntos de dados e confere se eles estão <strong>atualizados</strong>, se o arquivo principal está <strong>no ar</strong>, se o formato e a licença são <strong>abertos</strong> e se a página é <strong>documentada</strong>. Tudo roda de graça no GitHub Actions e fica guardado num lakehouse em Apache Iceberg.</p>
+</section>
+
+{% if falhas %}
+<div class="aviso" role="status">
+  <strong>Coleta incompleta hoje.</strong>
+  <ul>
+    {% for f in falhas %}
+    <li>{{ f.nome }}: {{ f.erro }}. {% if f.tem_dados %}Os números desse portal são os da última coleta bem-sucedida.{% else %}O portal ainda não teve uma coleta bem-sucedida, por isso não aparece no ranking.{% endif %}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<section aria-labelledby="titulo-totais">
+  <h2 id="titulo-totais" class="visualmente-oculto">Números gerais</h2>
+  <div class="numeros">
+    <div class="numero"><span class="numero-valor">{{ totais.n_conjuntos|numero }}</span><span class="numero-rotulo">conjuntos monitorados</span></div>
+    <div class="numero"><span class="numero-valor">{{ totais.pct_atualizado|porcentagem }}</span><span class="numero-rotulo">estão atualizados</span></div>
+    <div class="numero"><span class="numero-valor">{{ totais.pct_no_ar|porcentagem }}</span><span class="numero-rotulo">têm o arquivo principal no ar</span></div>
+    <div class="numero"><span class="numero-valor">{{ totais.pct_aberto|porcentagem }}</span><span class="numero-rotulo">têm licença e formato abertos</span></div>
+    <div class="numero"><span class="numero-valor">{{ totais.pct_documentado|porcentagem }}</span><span class="numero-rotulo">têm descrição e periodicidade</span></div>
+    <div class="numero"><span class="numero-valor">{{ totais.n_verificados_7d|numero }}</span><span class="numero-rotulo">arquivos verificados nos últimos 7 dias</span></div>
+  </div>
+  {% if maior and totais.n_conjuntos %}
+  <p class="nota">Percentuais sobre todos os conjuntos. Só o portal {{ maior.nome }} reúne {{ maior.n_conjuntos|numero }} deles ({{ (maior.n_conjuntos / totais.n_conjuntos)|porcentagem }}), por isso o ranking abaixo compara os portais um a um.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="titulo-ranking">
+  <h2 id="titulo-ranking">Ranking dos portais</h2>
+  <p class="secao-lide">O índice é a média das quatro dimensões, de 0 a 100. <a href="metodologia.html">Como cada uma é calculada</a>.</p>
+  <div class="rolagem">
+    <table class="tabela">
+      <thead>
+        <tr>
+          <th scope="col">#</th>
+          <th scope="col">Portal</th>
+          <th scope="col" class="num">Conjuntos</th>
+          <th scope="col" class="num">Índice</th>
+          <th scope="col" class="num">Atualizados</th>
+          <th scope="col" class="num">No ar</th>
+          <th scope="col" class="num">Abertos</th>
+          <th scope="col" class="num">Documentados</th>
+          <th scope="col">Evolução</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in portais %}
+        <tr>
+          <td class="num">{{ p.posicao }}</td>
+          <th scope="row"><a href="portal-{{ p.id }}.html">{{ p.nome }}</a><span class="sub">{{ p.esfera }}</span></th>
+          <td class="num">{{ p.n_conjuntos|numero }}</td>
+          <td class="num"><span class="indice indice-{{ p.indice|nivel }}">{{ p.indice|round(0)|int }}</span></td>
+          <td class="num">{{ p.pct_atualizado|porcentagem }}</td>
+          <td class="num">{{ p.pct_no_ar|porcentagem }}</td>
+          <td class="num">{{ p.pct_aberto|porcentagem }}</td>
+          <td class="num">{{ p.pct_documentado|porcentagem }}</td>
+          <td>{% if p.grafico %}{{ p.grafico|safe }}{% else %}<span class="sub">desde {{ p.inicio_historico|data_br }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="titulo-portais">
+  <h2 id="titulo-portais">Portal por portal</h2>
+  <div class="cartoes">
+    {% for p in portais %}
+    <article class="cartao">
+      <header class="cartao-topo">
+        <div>
+          <h3><a href="portal-{{ p.id }}.html">{{ p.nome }}</a></h3>
+          <p class="sub">{{ p.orgao }}</p>
+        </div>
+        <span class="indice indice-grande indice-{{ p.indice|nivel }}" title="Índice de 0 a 100">{{ p.indice|round(0)|int }}</span>
+      </header>
+      {{ barra(p.pct_atualizado, "Atualizados") }}
+      {{ barra(p.pct_no_ar, "No ar") }}
+      {{ barra(p.pct_aberto, "Abertos") }}
+      {{ barra(p.pct_documentado, "Documentados") }}
+      <ul class="fatos">
+        <li><strong>{{ p.n_conjuntos|numero }}</strong> conjuntos e <strong>{{ p.n_recursos|numero }}</strong> arquivos</li>
+        <li><strong>{{ p.n_atrasados|numero }}</strong> atrasados em relação à periodicidade declarada</li>
+        <li><strong>{{ p.n_fora_do_ar|numero }}</strong> com o arquivo principal fora do ar</li>
+        {% if p.mediana_dias is not none %}<li>Tempo mediano sem atualização: <strong>{{ p.mediana_dias|dias }}</strong></li>{% endif %}
+      </ul>
+      <a class="cartao-link" href="portal-{{ p.id }}.html">Ver o portal {{ p.nome }}</a>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<section aria-labelledby="titulo-eventos">
+  <h2 id="titulo-eventos">Mudanças dos últimos 30 dias</h2>
+  {% if eventos %}
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Data</th><th scope="col">Portal</th><th scope="col">O que aconteceu</th><th scope="col">Conjunto</th><th scope="col">Detalhe</th></tr></thead>
+      <tbody>
+        {% for e in eventos %}
+        <tr>
+          <td>{{ e.data|data_br }}</td>
+          <td>{{ e.portal_nome }}</td>
+          <td><span class="selo selo-{{ e.tipo }}">{{ TIPOS_DE_EVENTO[e.tipo] }}</span></td>
+          <td>{% if e.url_pagina %}<a href="{{ e.url_pagina }}">{{ e.titulo or "Não informado" }}</a>{% else %}{{ e.titulo or "Não informado" }}{% endif %}</td>
+          <td>{{ e.detalhe or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vazio">Ainda não há mudanças registradas. O observatório começou a coletar em {{ data_coleta|data_br }}; as mudanças aparecem a partir da segunda coleta.</p>
+  {% endif %}
+</section>
+
+<section class="como-ler" aria-labelledby="titulo-como-ler">
+  <h2 id="titulo-como-ler">Como ler os números</h2>
+  <dl class="definicoes">
+    <div><dt>Atualizados</dt><dd>Conjuntos que cumprem a periodicidade que o próprio portal declara. Quem não declara periodicidade precisa ter sido atualizado nos últimos 12 meses.</dd></div>
+    <div><dt>No ar</dt><dd>O arquivo mais recente do conjunto respondeu à última verificação, feita pelo menos uma vez por semana.</dd></div>
+    <div><dt>Abertos</dt><dd>Licença aberta e pelo menos um arquivo em formato aberto e legível por programas, como CSV, JSON ou Parquet.</dd></div>
+    <div><dt>Documentados</dt><dd>A página tem uma descrição e informa de quanto em quanto tempo os dados são atualizados.</dd></div>
+  </dl>
+  <p><a href="metodologia.html">Leia a metodologia completa</a> ou <a href="conjuntos.html">procure um conjunto</a>.</p>
+</section>
+{% endblock %}

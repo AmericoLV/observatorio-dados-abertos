@@ -1,0 +1,103 @@
+# Roda o observatório todo dia às 7h (horário de Brasília) e publica o painel no GitHub Pages.
+# O lakehouse Iceberg fica guardado entre uma execução e outra como arquivo do release "dados".
+name: Observatório
+
+on:
+  schedule:
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+    inputs:
+      limite:
+        description: "Máximo de arquivos verificados nesta execução"
+        default: "2500"
+      tempo_maximo:
+        description: "Minutos dedicados às verificações"
+        default: "25"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: observatorio
+  cancel-in-progress: false
+
+jobs:
+  coletar:
+    name: Coletar, verificar e gerar o painel
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LAKEHOUSE: /tmp/observatorio/lakehouse
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v7
+
+      - name: Instalar o Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar o observatório
+        run: pip install .
+
+      - name: Restaurar o lakehouse da última execução
+        run: |
+          mkdir -p /tmp/observatorio
+          ultimo=$(gh release view dados --json assets \
+            --jq '[.assets[].name | select(startswith("lakehouse-"))] | sort | last // empty' 2>/dev/null || true)
+          if [ -n "$ultimo" ]; then
+            gh release download dados --pattern "$ultimo" --dir /tmp
+            tar -xzf "/tmp/$ultimo" -C /tmp/observatorio
+            echo "Lakehouse restaurado de $ultimo"
+          else
+            echo "Primeira execução: o lakehouse começa vazio"
+          fi
+
+      - name: Executar o observatório
+        run: |
+          python -m observatorio executar \
+            --lakehouse "$LAKEHOUSE" \
+            --site site \
+            --limite-verificacoes "${{ inputs.limite || '2500' }}" \
+            --tempo-maximo "${{ inputs.tempo_maximo || '25' }}"
+
+      - name: Resumo da execução
+        if: always()
+        run: |
+          if [ -f "$LAKEHOUSE/ultima_execucao.json" ]; then
+            { echo "### Resumo da execução"; echo '```json'; cat "$LAKEHOUSE/ultima_execucao.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Guardar o lakehouse no release "dados"
+        run: |
+          nome="lakehouse-$(date -u +%Y%m%d-%H%M).tar.gz"
+          tar -czf "/tmp/$nome" -C /tmp/observatorio lakehouse
+          if ! gh release view dados >/dev/null 2>&1; then
+            gh release create dados --title "Lakehouse do observatório" --latest=false \
+              --notes "Cópias diárias do lakehouse Apache Iceberg do observatório. Ficam só as 7 mais recentes."
+          fi
+          gh release upload dados "/tmp/$nome"
+          gh release view dados --json assets \
+            --jq '[.assets[].name | select(startswith("lakehouse-"))] | sort | reverse | .[7:] | .[]' |
+            while read -r antigo; do gh release delete-asset dados "$antigo" --yes; done
+
+      - name: Preparar o painel para o GitHub Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  publicar:
+    name: Publicar o painel
+    needs: coletar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publicacao.outputs.page_url }}
+    steps:
+      - name: Publicar no GitHub Pages
+        id: publicacao
+        uses: actions/deploy-pages@v5
