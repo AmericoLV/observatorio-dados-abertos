@@ -74,6 +74,34 @@ def test_ler_por_extenso(texto, esperado):
     assert e.ler_por_extenso(texto) == esperado
 
 
+def test_tipo_de_logradouro():
+    assert [e.e_tipo_de_via(v) for v in ("RUA", "Av.", "AVE", "Praça", "Trecho Logradouro", "", None)] == [
+        True, True, True, True, False, False, False]
+    assert [e.comeca_com_tipo(v) for v in ("RUA DA BAHIA", "Av. Afonso Pena", "DA BAHIA", "")] == [
+        True, True, False, False]
+    assert e.tipo_na_frente("JOAO PINHEIRO, AVE") == "AVE JOAO PINHEIRO"
+    assert e.tipo_na_frente("BAHIA, R.") == "R BAHIA"
+    assert e.tipo_na_frente("CENTRO, BELO HORIZONTE") == "CENTRO, BELO HORIZONTE"
+
+
+def test_coluna_de_tipo_que_nao_guarda_tipo_e_ignorada():
+    colunas = ["ID", "NOME_LOGRADOURO", "TIPO_LOGRADOURO", "DESC_LOGRADOURO_X"]
+    linhas = [["1", "RUA ADALBERTO FERRAZ", "Trecho Logradouro", ""]]
+    achado = e.extrair_enderecos(colunas, linhas, e.mapear_colunas(colunas, PBH), PBH)[0]
+    assert (achado.logradouro, achado.texto) == ("RUA ADALBERTO FERRAZ", "RUA ADALBERTO FERRAZ")
+
+    colunas = ["DESC_LOGRADOURO", "NOME_LOGRADOURO", "NUMERO_IMOVEL", "NOME_BAIRRO"]
+    linhas = [["RUA", "DOUTOR JARBAS VIDAL GOMES", "30", "CIDADE NOVA"]]
+    achado = e.extrair_enderecos(colunas, linhas, e.mapear_colunas(colunas, PBH), PBH)[0]
+    assert (achado.logradouro, achado.numero, achado.texto) == (
+        "RUA DOUTOR JARBAS VIDAL GOMES", "30", "RUA DOUTOR JARBAS VIDAL GOMES, 30 - CIDADE NOVA")
+
+    colunas = ["LOGRADOURO", "BAIRRO"]
+    linhas = [["JOAO PINHEIRO, AVE", "CENTRO"]]
+    achado = e.extrair_enderecos(colunas, linhas, e.mapear_colunas(colunas, PBH), PBH)[0]
+    assert achado.logradouro == "AVE JOAO PINHEIRO" and achado.texto == "JOAO PINHEIRO, AVE - CENTRO"
+
+
 def test_marcadores_de_ausencia_nao_viram_endereco():
     assert [e.limpar_texto(v) for v in ("  Rua   da Bahia ", "NAO DISPONIVEL", "Não informado", "-", "")] == [
         "Rua da Bahia", None, None, None, None]
@@ -190,8 +218,9 @@ def _estado(conjunto_id: str, titulo: str = "Escolas", url: str | None = None, r
 
 def test_escolher_candidatos():
     casos = [_estado("novo"), _estado("recente"), _estado("antigo"), _estado("falhou_ha_3"), _estado("falhou_ha_1"),
-             _estado("mudou"), _estado("fora", resultado="quebrado"), _estado("velho", "DESCONTINUADO - Escolas"),
-             _estado("sem_endereco", colunas=["NOME"]), _estado("parquet", tipo="parquet")]
+             _estado("mudou"), _estado("regras_antigas"), _estado("fora", resultado="quebrado"),
+             _estado("velho", "DESCONTINUADO - Escolas"), _estado("sem_endereco", colunas=["NOME"]),
+             _estado("parquet", tipo="parquet")]
     conjuntos, principais, esquemas, ultimas = [], {}, {}, {}
     for conjunto, principal, esquema, ultima in casos:
         conjuntos.append(conjunto)
@@ -199,16 +228,18 @@ def test_escolher_candidatos():
         esquemas.update(esquema)
         ultimas.update(ultima)
 
-    def amostra(conjunto_id, dias, resultado="ok", url=None):
+    def amostra(conjunto_id, dias, resultado="ok", url=None, versao=e.VERSAO_REGRAS):
         return {"url": url or f"https://dados.pbh.gov.br/{conjunto_id}.csv", "resultado": resultado,
-                "amostrado_em": dt.datetime.combine(HOJE - dt.timedelta(days=dias), dt.time(12), tzinfo=dt.UTC)}
+                "amostrado_em": dt.datetime.combine(HOJE - dt.timedelta(days=dias), dt.time(12), tzinfo=dt.UTC),
+                "versao_regras": versao}
 
     anteriores = {("pbh", "recente"): amostra("recente", 10), ("pbh", "antigo"): amostra("antigo", 40),
                   ("pbh", "falhou_ha_3"): amostra("falhou_ha_3", 3, "erro"),
                   ("pbh", "falhou_ha_1"): amostra("falhou_ha_1", 1, "erro"),
-                  ("pbh", "mudou"): amostra("mudou", 2, url="https://dados.pbh.gov.br/antigo.csv")}
+                  ("pbh", "mudou"): amostra("mudou", 2, url="https://dados.pbh.gov.br/antigo.csv"),
+                  ("pbh", "regras_antigas"): amostra("regras_antigas", 1, versao=None)}
     escolhidos = e.escolher_candidatos(conjuntos, principais, esquemas, ultimas, anteriores, [PBH], HOJE, 10)
-    assert [c.conjunto_id for c in escolhidos] == ["mudou", "novo", "antigo", "falhou_ha_3"]
+    assert [c.conjunto_id for c in escolhidos] == ["mudou", "novo", "regras_antigas", "antigo", "falhou_ha_3"]
     assert escolhidos[0].url == "https://dados.pbh.gov.br/mudou.csv" and escolhidos[0].recurso_id == "r-mudou"
     assert len(e.escolher_candidatos(conjuntos, principais, esquemas, ultimas, anteriores, [PBH], HOJE, 2)) == 2
 

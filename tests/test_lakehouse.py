@@ -63,6 +63,21 @@ def test_historico_nao_mexe_em_portal_que_nao_foi_coletado(tmp_path):
     assert sorted(x["conjunto_id"] for x in atuais) == ["a", "b"]
 
 
+def test_coluna_nova_entra_na_tabela_existente(tmp_path, monkeypatch):
+    from observatorio import lakehouse as modulo
+
+    completo = modulo.ESQUEMAS["amostras_enderecos"]
+    antigo = modulo._esquema([(c.name, c.field_type) for c in completo.fields if c.name != "versao_regras"])
+    monkeypatch.setitem(modulo.ESQUEMAS, "amostras_enderecos", antigo)
+    Lakehouse(tmp_path / "lh").anexar("amostras_enderecos", [{"portal": "p", "conjunto_id": "c", "n_amostra": 3}])
+
+    monkeypatch.setitem(modulo.ESQUEMAS, "amostras_enderecos", completo)
+    lakehouse = Lakehouse(tmp_path / "lh")  # reabrir acrescenta a coluna que faltava
+    lakehouse.anexar("amostras_enderecos", [{"portal": "p", "conjunto_id": "d", "n_amostra": 5, "versao_regras": 2}])
+    linhas = sorted(lakehouse.ler("amostras_enderecos").to_pylist(), key=lambda x: x["conjunto_id"])
+    assert [(x["conjunto_id"], x["n_amostra"], x["versao_regras"]) for x in linhas] == [("c", 3, None), ("d", 5, 2)]
+
+
 def test_substituir_dia_e_manutencao(tmp_path):
     lakehouse = Lakehouse(tmp_path / "lh")
     linha = {"data": DIA_1, "portal": "p", "n_conjuntos": 1, "indice": 50.0}

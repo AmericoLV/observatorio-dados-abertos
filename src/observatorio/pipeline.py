@@ -254,7 +254,7 @@ def _atualizar_enderecos(lakehouse: Lakehouse, portais, atuais, principais, ulti
     marca = time.monotonic()
     esquemas = _mais_recente(lakehouse.ler("esquemas").to_pylist(), "verificado_em")
     anteriores = _mais_recente(lakehouse.ler("amostras_enderecos", colunas=(
-        "portal", "conjunto_id", "url", "amostrado_em", "resultado")).to_pylist(), "amostrado_em")
+        "portal", "conjunto_id", "url", "amostrado_em", "resultado", "versao_regras")).to_pylist(), "amostrado_em")
     candidatos = enderecos.escolher_candidatos(atuais, principais, esquemas, ultimas, anteriores, portais, hoje,
                                                opcoes.limite_enderecos)
     if not candidatos:

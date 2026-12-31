@@ -43,6 +43,9 @@ LIMITE_LEITURA = 2 * 1024 * 1024  # bytes lidos do começo de cada arquivo
 AMOSTRA_POR_CONJUNTO = 150
 DIAS_PARA_REFAZER = 30  # a amostra de um conjunto é refeita depois desse prazo, ou antes, se o arquivo mudar
 DIAS_PARA_TENTAR_DE_NOVO = 2  # depois de uma falha, que pode ser um bloqueio passageiro
+# Versão das regras de leitura dos endereços. Ao mudar as regras, aumente o número: as amostras feitas com
+# regras antigas são refeitas na execução seguinte.
+VERSAO_REGRAS = 2
 TIMEOUT = (10, 60)
 
 # Precisões do geocodebr, da mais precisa para a menos precisa.
@@ -73,8 +76,10 @@ def chave_coluna(nome: str) -> str:
 # Só nomes exatos: "logradouro_resp" (o endereço do responsável, na CVM) ou "endereco_eletronico"
 # (um e-mail) não podem ser confundidos com o endereço do registro.
 NOMES_DE_COLUNA: dict[str, tuple[str, ...]] = {
-    "tipo_logradouro": ("desc_tipo_logradouro", "tipo_logradouro", "tipo_lograd", "tipo_logr", "tp_logradouro",
-                        "tp_logr", "sigla_tipo_logradouro"),
+    # Uma coluna de tipo só é usada nas linhas em que o valor é mesmo um tipo de logradouro (e_tipo_de_via).
+    "tipo_logradouro": ("desc_tipo_logradouro", "desc_sigla_tipo_lograd", "tipo_logradouro", "tipo_lograd",
+                        "tipo_logr", "tp_logradouro", "tp_lograd", "tp_logr", "tplog", "tp_log", "tipo_log",
+                        "desc_logradouro", "sigla_tipo_logradouro"),
     "logradouro": ("nome_logradouro", "logradouro", "nm_logradouro", "no_logradouro", "ds_logradouro", "nome_logr",
                    "logr", "lograd", "endereco", "endereco_completo", "endereco_imovel", "endereco_instalacao",
                    "endereco_unidade", "endereco_estabelecimento", "end", "rua"),
@@ -159,6 +164,33 @@ _NUMERO_NO_FIM = re.compile(r"\s(\d{1,6})\s*$")
 _TIPO_DE_VIA = re.compile(
     r"(rua|r\.|avenida|av\.?|pra[cç]a|p[cç]a\.?|travessa|tv\.?|alameda|al\.|rodovia|rod\.|estrada|estr?\.|largo|"
     r"beco|via|viela|ladeira|servid[aã]o|vila|parque|quadra|anel|marginal|acesso)(\s|$)", re.IGNORECASE)
+# Tipos de logradouro, por extenso e abreviados, como aparecem sozinhos numa coluna de tipo ou no fim do nome.
+TIPOS_DE_VIA = {
+    "rua", "r", "avenida", "av", "ave", "avn", "praca", "pca", "pc", "travessa", "tv", "trv", "tr", "alameda", "al",
+    "ala", "rodovia", "rod", "estrada", "est", "estr", "largo", "lg", "lgo", "beco", "bc", "bec", "via", "viela", "vl",
+    "ladeira", "lad", "ld", "servidao", "srv", "vila", "parque", "pq", "quadra", "qd", "anel", "marginal", "acesso",
+    "passagem", "psg", "viaduto", "vd", "trevo", "rotatoria", "elevado", "ponte", "escadaria", "esc", "caminho", "cam",
+}
+_NOME_E_TIPO = re.compile(r"^(?P<nome>.*?[^\s,])\s*,\s*(?P<tipo>[^\W\d_]{1,12})\.?$")
+
+
+def e_tipo_de_via(valor: str | None) -> bool:
+    """O valor é só um tipo de logradouro, como "RUA" ou "AV.", e não outra coisa ("Trecho Logradouro")."""
+    return bool(valor) and simplificar(valor).strip(" .") in TIPOS_DE_VIA
+
+
+def comeca_com_tipo(logradouro: str) -> bool:
+    """O logradouro já começa com o tipo ("RUA DA BAHIA"), e não só com o nome ("DA BAHIA")."""
+    primeira = simplificar(logradouro).split(" ", 1)[0] if logradouro.strip() else ""
+    return primeira.strip(".") in TIPOS_DE_VIA
+
+
+def tipo_na_frente(logradouro: str) -> str:
+    """Põe na frente o tipo escrito depois do nome: "JOAO PINHEIRO, AVE" vira "AVE JOAO PINHEIRO"."""
+    encontrado = _NOME_E_TIPO.match(logradouro.strip())
+    if encontrado and e_tipo_de_via(encontrado.group("tipo")):
+        return f"{encontrado.group('tipo')} {encontrado.group('nome')}"
+    return logradouro
 _ESPACOS = re.compile(r"\s+")
 # Textos que os portais usam no lugar de um endereço ausente.
 _AUSENTES = {"-", "0", "nd", "n/d", "na", "n/a", "null", "none", "nao disponivel", "nao informado", "nao se aplica",
@@ -438,6 +470,8 @@ def extrair_enderecos(colunas: list[str], linhas: list[list[str]], campos: Campo
         if not bruto:
             continue
         tipo = valor(linha, campos.tipo_logradouro)
+        if not e_tipo_de_via(tipo):
+            tipo = None  # a coluna de tipo às vezes guarda outra coisa, como "Trecho Logradouro"
         numero_bruto = valor(linha, campos.numero)
         bairro_bruto = valor(linha, campos.bairro)
         bairro = bairro_bruto
@@ -450,13 +484,16 @@ def extrair_enderecos(colunas: list[str], linhas: list[list[str]], campos: Campo
             logradouro, numero = separar_numero(bruto)
         if numero is None:
             numero = numero_do_complemento(valor(linha, campos.complemento))
-        if tipo and not simplificar(logradouro).startswith(simplificar(tipo)):
+        if not comeca_com_tipo(logradouro):
+            logradouro = tipo_na_frente(logradouro)
+        juntar_tipo = bool(tipo) and not comeca_com_tipo(logradouro)
+        if juntar_tipo:
             logradouro = f"{tipo} {logradouro}"
         municipio = valor(linha, campos.municipio) or portal.municipio
         uf = valor(linha, campos.uf) or portal.uf
         if not logradouro or not municipio or not uf:
             continue
-        texto = f"{tipo} {bruto}" if tipo and not simplificar(bruto).startswith(simplificar(tipo)) else bruto
+        texto = f"{tipo} {bruto}" if juntar_tipo else bruto
         if numero_bruto:
             texto += f", {numero_bruto}"
         if bairro_bruto:
@@ -530,8 +567,9 @@ def escolher_candidatos(
     """Conjuntos cuja amostra de endereços deve ser feita hoje.
 
     Entram os conjuntos cujo arquivo principal (CSV ou ZIP com CSV) estava no ar na última verificação e tem
-    colunas de endereço. Primeiro os que nunca foram amostrados ou cujo arquivo mudou de endereço, depois os
-    de amostra mais antiga: a amostra é refeita a cada 30 dias, e uma tentativa que falhou, depois de 2.
+    colunas de endereço. Primeiro os que nunca foram amostrados, os que mudaram de arquivo e os amostrados com
+    regras antigas, depois os de amostra mais antiga: a amostra é refeita a cada 30 dias, e uma tentativa que
+    falhou, depois de 2.
     """
     por_id = {p.id: p for p in portais}
     escolhidos: list[tuple[tuple, Candidato]] = []
@@ -548,7 +586,8 @@ def escolher_candidatos(
         if mapear_colunas(esquema.get("colunas") or [], portal) is None:
             continue
         anterior = anteriores.get(chave)
-        if anterior is None or anterior.get("url") != principal["url"]:
+        if (anterior is None or anterior.get("url") != principal["url"]
+                or anterior.get("versao_regras") != VERSAO_REGRAS):
             prioridade = (0, 0)
         else:
             idade = (hoje - dia_local(anterior["amostrado_em"])).days
@@ -702,7 +741,7 @@ def montar_linhas(amostras: list[Amostra], resultados: dict[int, dict]) -> tuple
             "url": candidato.url, "amostrado_em": amostra.amostrado_em, "resultado": amostra.resultado,
             "detalhe": amostra.detalhe, "campos": amostra.campos.descrever() if amostra.campos else None,
             "n_linhas": amostra.n_linhas, "n_enderecos": amostra.n_enderecos, "n_amostra": len(amostra.enderecos),
-            "n_com_coordenadas": n_comparaveis,
+            "n_com_coordenadas": n_comparaveis, "versao_regras": VERSAO_REGRAS,
         })
     return linhas_amostras, linhas_enderecos
 
@@ -723,7 +762,8 @@ SELECT {grupo}
        avg(CASE WHEN distancia_m <= 100 THEN 1.0 ELSE 0.0 END) FILTER (WHERE precisao = 'numero'
                                                                    AND distancia_m IS NOT NULL) AS pct_ate_100m,
        count(*) FILTER (WHERE numero IS NOT NULL)                                  AS n_com_numero,
-       count(*) FILTER (WHERE lat_publicada IS NOT NULL)                           AS n_com_coordenadas
+       count(*) FILTER (WHERE lat_publicada IS NOT NULL)                           AS n_com_coordenadas,
+       count(*) FILTER (WHERE tem_tipo)                                            AS n_com_tipo
 FROM enderecos
 {agrupar}
 """
@@ -756,8 +796,10 @@ def resumir_mapa(amostras: list[dict], enderecos: list[dict], avaliados: list[di
 
     colunas = ("portal", "conjunto_id", "precisao", "distancia_m", "numero", "lat_publicada")
     tipos = pa.schema([("portal", pa.string()), ("conjunto_id", pa.string()), ("precisao", pa.string()),
-                       ("distancia_m", pa.float64()), ("numero", pa.string()), ("lat_publicada", pa.float64())])
-    tabela = pa.Table.from_pylist([{c: e[c] for c in colunas} for e in linhas], schema=tipos)
+                       ("distancia_m", pa.float64()), ("numero", pa.string()), ("lat_publicada", pa.float64()),
+                       ("tem_tipo", pa.bool_())])
+    tabela = pa.Table.from_pylist([{**{c: e[c] for c in colunas}, "tem_tipo": comeca_com_tipo(e["logradouro"] or "")}
+                                   for e in linhas], schema=tipos)
     conexao = duckdb.connect()
     conexao.register("enderecos", tabela)
     totais = _dicionarios(conexao.execute(_SQL_RESUMO.format(grupo="", agrupar="")))[0]
@@ -774,6 +816,7 @@ def resumir_mapa(amostras: list[dict], enderecos: list[dict], avaliados: list[di
             "organizacao": avaliado.get("organizacao"), "portal_nome": nomes.get(linha["portal"], linha["portal"]),
             "amostrado_em": amostra["amostrado_em"], "n_linhas": amostra.get("n_linhas"),
             "n_enderecos": amostra.get("n_enderecos"), "sem_numero": linha["n_com_numero"] == 0,
+            "sem_tipo": linha["n_com_tipo"] < 0.2 * linha["n_amostra"],
         })
     conjuntos.sort(key=lambda c: (c["portal_nome"], -c["pct_numero"], c["titulo"] or ""))
     indice = {(c["portal"], c["conjunto_id"]): i for i, c in enumerate(conjuntos)}
