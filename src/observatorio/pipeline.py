@@ -15,6 +15,7 @@ from pyiceberg.expressions import EqualTo
 
 from . import ckan, enderecos, indicadores, site
 from .config import FUSO, carregar_portais
+from .esquema import mudanca_de_colunas
 from .lakehouse import Lakehouse
 from .normalizacao import converter_pacote, escolher_principal
 from .rede import criar_sessao
@@ -41,6 +42,8 @@ class Opcoes:
     limite_enderecos: int = 150  # conjuntos amostrados por execução
     tempo_maximo_enderecos: float = 8 * 60
     geolocalizador: enderecos.Geolocalizador | None = None  # os testes trocam o geocodebr por um falso
+    # Um portal cuja coleta falhou é tentado de novo uma vez, depois dessa espera: muitas falhas são passageiras.
+    espera_nova_tentativa: float = 3 * 60
 
 
 def _por_conjunto(linhas: list[dict]) -> dict[tuple[str, str], list[dict]]:
@@ -68,17 +71,6 @@ def descrever_falha(erro: Exception) -> str:
     return f"erro inesperado na coleta ({type(erro).__name__})"
 
 
-def _diferenca_de_colunas(antes: list[str], depois: list[str]) -> str:
-    entraram = [c for c in depois if c not in antes]
-    sairam = [c for c in antes if c not in depois]
-    partes = []
-    if entraram:
-        partes.append("entraram " + ", ".join(entraram[:8]) + (" e outras" if len(entraram) > 8 else ""))
-    if sairam:
-        partes.append("saíram " + ", ".join(sairam[:8]) + (" e outras" if len(sairam) > 8 else ""))
-    return "; ".join(partes) or "a ordem ou o tipo das colunas mudou"
-
-
 def executar(opcoes: Opcoes) -> dict:
     inicio = time.monotonic()
     agora = dt.datetime.now(dt.UTC)
@@ -95,27 +87,38 @@ def executar(opcoes: Opcoes) -> dict:
     recursos: list[dict] = []
     pacotes: dict[tuple[str, str], dict] = {}
     coletados: set[str] = set()
-    for portal in portais:
+
+    def coletar(portal, tentativa: int) -> bool:
         marca = time.monotonic()
         try:
             lote = ckan.coletar_pacotes(portal, sessao)
         except Exception as erro:  # noqa: BLE001 - um portal fora do ar não pode parar os outros
-            log.error("%s: falha na coleta: %s", portal.id, erro)
-            resumo["portais"][portal.id] = {"erro": descrever_falha(erro)}
-            continue
+            log.error("%s: falha na coleta (tentativa %d): %s", portal.id, tentativa, erro)
+            resumo["portais"][portal.id] = {"erro": descrever_falha(erro), "tentativas": tentativa}
+            return False
         if anteriores[portal.id] and len(lote) < 0.5 * anteriores[portal.id]:
             texto = f"a API devolveu {len(lote)} conjuntos, contra {anteriores[portal.id]} na coleta anterior"
-            log.error("%s: %s; a coleta de hoje foi descartada", portal.id, texto)
-            resumo["portais"][portal.id] = {"erro": texto}
-            continue
+            log.error("%s: %s; a coleta foi descartada (tentativa %d)", portal.id, texto, tentativa)
+            resumo["portais"][portal.id] = {"erro": texto, "tentativas": tentativa}
+            return False
         for pacote in lote:
             conjunto, seus_recursos = converter_pacote(portal, pacote)
             conjuntos.append(conjunto)
             recursos.extend(seus_recursos)
             pacotes[(portal.id, conjunto["conjunto_id"])] = pacote
         coletados.add(portal.id)
-        resumo["portais"][portal.id] = {"conjuntos": len(lote), "segundos_coleta": round(time.monotonic() - marca, 1)}
+        resumo["portais"][portal.id] = {"conjuntos": len(lote), "segundos_coleta": round(time.monotonic() - marca, 1),
+                                        "tentativas": tentativa}
         log.info("%s: %d conjuntos coletados", portal.id, len(lote))
+        return True
+
+    falharam = [portal for portal in portais if not coletar(portal, 1)]
+    if falharam:
+        # Uma API que não respondeu ou recusou o acesso costuma voltar em poucos minutos.
+        log.info("nova tentativa em %d s: %s", opcoes.espera_nova_tentativa, ", ".join(p.id for p in falharam))
+        time.sleep(opcoes.espera_nova_tentativa)
+        for portal in falharam:
+            coletar(portal, 2)
 
     # 2. Histórico (SCD tipo 2) e camada bruta --------------------------------------------
     eventos: list[dict] = []
@@ -184,12 +187,13 @@ def executar(opcoes: Opcoes) -> dict:
                         "membro": resultado.esquema.membro, "assinatura": resultado.esquema.assinatura,
                         "colunas": resultado.esquema.colunas, "n_colunas": len(resultado.esquema.colunas),
                     })
-                    if esquema_anterior is not None:
+                    mudanca = None if esquema_anterior is None else mudanca_de_colunas(
+                        esquema_anterior.get("tipo"), esquema_anterior["colunas"] or [], resultado.esquema.tipo,
+                        resultado.esquema.colunas)
+                    if mudanca:  # um arquivo que só passou de Parquet para CSV não vira evento
                         eventos.append({
                             "data": hoje, "registrado_em": agora, "portal": chave[0], "conjunto_id": chave[1],
-                            "titulo": titulos.get(chave), "tipo": "colunas_mudaram",
-                            "detalhe": _diferenca_de_colunas(esquema_anterior["colunas"] or [],
-                                                             resultado.esquema.colunas),
+                            "titulo": titulos.get(chave), "tipo": "colunas_mudaram", "detalhe": mudanca,
                         })
             ultimas[chave] = resultado.como_linha()
         lakehouse.anexar("esquemas", novos_esquemas)
@@ -283,9 +287,19 @@ def _atualizar_enderecos(lakehouse: Lakehouse, portais, atuais, principais, ulti
 
 
 def _mapa(lakehouse: Lakehouse, portais, avaliados: list[dict]) -> dict:
-    """Dados do mapa: a amostra mais recente de cada conjunto, com os endereços dela."""
+    """Dados do mapa: a amostra mais recente de cada conjunto, com os endereços dela.
+
+    Uma amostra antiga de um conjunto que hoje é classificado como dados de pessoas não aparece.
+    """
     nomes = {p.id: p.nome for p in portais}
-    amostras = [a for a in lakehouse.ler("amostras_enderecos").to_pylist() if a["resultado"] == "ok"]
+    titulos = {(a["portal"], a["conjunto_id"]): a["titulo"] for a in avaliados}
+    esquemas = _mais_recente(lakehouse.ler("esquemas").to_pylist(), "verificado_em")
+    amostras = []
+    for amostra in lakehouse.ler("amostras_enderecos").to_pylist():
+        chave = (amostra["portal"], amostra["conjunto_id"])
+        colunas = (esquemas.get(chave) or {}).get("colunas")
+        if amostra["resultado"] == "ok" and not enderecos.dados_de_pessoas(titulos.get(chave), colunas):
+            amostras.append(amostra)
     if not amostras:
         return enderecos.resumir_mapa([], [], avaliados, nomes)
     desde = min(a["amostrado_em"] for a in _mais_recente(amostras, "amostrado_em").values())
@@ -303,11 +317,42 @@ def _indicadores(atuais, principais, ultimas, hoje):
     return avaliados, por_portal, por_organizacao
 
 
+COLUNAS_HISTORICO_RECURSO = ("portal", "conjunto_id", "recurso_id", "nome", "formato", "url", "criado_em",
+                             "modificado_em", "valido_de", "valido_ate", "atual")
+COLUNAS_HISTORICO_VERIFICACAO = ("portal", "conjunto_id", "url", "verificado_em", "metodo", "resultado",
+                                 "status_http", "detalhe", "tempo_ms", "tamanho_bytes", "modificado_http")
+DIAS_DE_VERIFICACOES_NA_PAGINA = 60
+
+
+def _historicos(lakehouse: Lakehouse, portais, agora: dt.datetime) -> dict[tuple[str, str], dict]:
+    """O histórico de cada conjunto guardado no lakehouse, para a página dele no painel.
+
+    Versões do conjunto e dos arquivos (SCD tipo 2), verificações dos últimos 60 dias, colunas e eventos.
+    """
+    ids = {p.id for p in portais}
+    historicos: dict[tuple[str, str], dict] = defaultdict(
+        lambda: {"versoes": [], "recursos": [], "verificacoes": [], "esquemas": [], "eventos": []})
+    leituras = (
+        ("versoes", lakehouse.ler("conjuntos")),
+        ("recursos", lakehouse.ler("recursos", colunas=COLUNAS_HISTORICO_RECURSO)),
+        ("verificacoes", lakehouse.ler_desde("verificacoes", "verificado_em",
+                                             agora - dt.timedelta(days=DIAS_DE_VERIFICACOES_NA_PAGINA),
+                                             COLUNAS_HISTORICO_VERIFICACAO)),
+        ("esquemas", lakehouse.ler("esquemas")),
+        ("eventos", lakehouse.ler("eventos")),
+    )
+    for nome, tabela in leituras:
+        for linha in tabela.to_pylist():
+            if linha["portal"] in ids:
+                historicos[(linha["portal"], linha["conjunto_id"])][nome].append(linha)
+    return dict(historicos)
+
+
 def _publicar(lakehouse, portais, avaliados, por_portal, por_organizacao, hoje, agora, resumo, pasta: Path) -> None:
     historico = lakehouse.ler("indicadores_diarios").to_pylist()
     eventos_recentes = lakehouse.ler_desde("eventos", "data", hoje - dt.timedelta(days=30)).to_pylist()
     site.gerar(pasta, portais, avaliados, por_portal, por_organizacao, historico, eventos_recentes, resumo, agora,
-               mapa=_mapa(lakehouse, portais, avaliados))
+               mapa=_mapa(lakehouse, portais, avaliados), historicos=_historicos(lakehouse, portais, agora))
 
 
 def regerar_painel(pasta_lakehouse: Path, pasta_site: Path) -> None:

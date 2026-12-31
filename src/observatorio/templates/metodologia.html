@@ -13,11 +13,12 @@
 
   <h2>Como funciona a coleta</h2>
   <ol>
-    <li><strong>Metadados.</strong> Todo dia, às 7h, o GitHub Actions pede a lista completa de conjuntos de cada portal pela API <code>package_search</code> do CKAN.</li>
+    <li><strong>Metadados.</strong> Todo dia, por volta das 7h, o GitHub Actions pede a lista completa de conjuntos de cada portal pela API <code>package_search</code> do CKAN. Um portal que não responde é tentado de novo três minutos depois e, se ainda falhar, numa segunda execução perto do meio-dia.</li>
     <li><strong>Histórico.</strong> Os metadados entram num lakehouse em Apache Iceberg. As tabelas de conjuntos e de arquivos guardam todas as versões (SCD tipo 2): quando um campo muda, a versão antiga é fechada e a nova passa a valer. O JSON original de cada conjunto novo ou alterado também é guardado, para que as regras possam ser reaplicadas.</li>
     <li><strong>Verificação dos arquivos.</strong> Para cada conjunto, o observatório escolhe o arquivo principal: o mais recente, de preferência em formato de dados (Parquet, CSV, JSON). Esse arquivo é conferido todo dia nos conjuntos diários e pelo menos uma vez por semana nos demais.</li>
     <li><strong>Leitura das colunas.</strong> Em arquivos CSV, Parquet e ZIP, o observatório lê só o pedaço do arquivo onde estão as colunas, com pedidos HTTP de trechos (<code>Range</code>): o começo de um CSV, o rodapé de um Parquet ou o índice de um ZIP. Quando as colunas mudam de um arquivo para outro, isso vira uma mudança no painel.</li>
     <li><strong>Indicadores.</strong> Os indicadores de cada conjunto e de cada portal são calculados com DuckDB e publicados neste painel, que é um site estático no GitHub Pages.</li>
+    <li><strong>Página de cada conjunto.</strong> Cada conjunto tem uma página com a situação do dia, as versões dos metadados, os arquivos, as verificações dos últimos 60 dias, as colunas e as mudanças registradas, lidas do lakehouse. A página continua no ar quando o conjunto sai do portal.</li>
   </ol>
 
   <h2>As quatro dimensões</h2>
@@ -68,6 +69,7 @@
   <p>O <a href="mapa.html">mapa</a> mostra se os endereços publicados nos conjuntos podem ser localizados. Ele é uma análise à parte e não entra no índice dos portais.</p>
   <ol>
     <li><strong>Quais conjuntos.</strong> Entram os conjuntos cujo arquivo principal é um CSV, ou um ZIP com CSV, estava no ar na última verificação e tem uma coluna de logradouro ou de endereço. As colunas são reconhecidas pelo nome, como <code>LOGRADOURO</code>, <code>NUMERO_IMOVEL</code>, <code>BAIRRO</code>, <code>CEP</code>, <code>MUNICIPIO</code> e <code>UF</code>. Quando o arquivo não tem município ou UF, valem os do portal: a Prefeitura de Belo Horizonte só publica endereços de BH, e os governos estaduais, do próprio estado. Conjuntos que o título marca como descontinuados ou desativados ficam de fora.</li>
+    <li><strong>Dados sobre pessoas ficam fora.</strong> Conjuntos em que cada linha descreve uma pessoa ou uma ocorrência policial não entram no mapa, porque o endereço pode ser a casa de uma vítima ou de um paciente. São reconhecidos pelas colunas, como <code>SEXO</code>, <code>GENERO</code>, <code>RACA_COR</code>, <code>DATA_NASCIMENTO</code>, <code>Nº OCORRÊNCIA</code> e <code>DATA DO FATO</code>, e por palavras do título, como homicídio, roubo, furto, violência e SAMU.</li>
     <li><strong>Amostra.</strong> O observatório lê os primeiros 2 MB do arquivo, tira os endereços repetidos e sorteia até 150. A amostra representa o começo do arquivo, e não necessariamente o arquivo inteiro. Só as colunas de endereço e de coordenadas são lidas; o resto de cada linha é descartado.</li>
     <li><strong>Limpeza.</strong> Quando o número vem junto com a rua ("Rua da Bahia, 1148" ou "Praça da Liberdade, s/n - Funcionários"), o número e o bairro são separados por regras de texto. O tipo do logradouro vem para a frente do nome quando está numa coluna à parte ("RUA" e "DA BAHIA") ou depois dele ("JOAO PINHEIRO, AVE"). Textos como "NÃO INFORMADO" contam como endereço vazio.</li>
     <li><strong>Geolocalização.</strong> Cada endereço é procurado no <a href="https://www.ibge.gov.br/estatisticas/sociais/populacao/38734-cadastro-nacional-de-enderecos-para-fins-estatisticos.html">CNEFE</a>, o Cadastro Nacional de Endereços para Fins Estatísticos do IBGE, com o pacote <a href="https://github.com/ipea/geocodebr">geocodebr</a>, do Ipea, que padroniza os endereços e roda sem limite de consultas. O resultado tem uma precisão: número exato, número aproximado, só a rua, só o CEP, só o bairro ou só o município.</li>
@@ -88,11 +90,17 @@
     <li>Nos serviços de API do Banco Central que não são séries do SGS, não há como saber a data do dado mais novo; vale a data registrada no portal.</li>
     <li>Só o arquivo principal de cada conjunto é verificado. Arquivos antigos do mesmo conjunto podem estar fora do ar sem aparecer aqui.</li>
     <li>Alguns portais publicam cada mês como um conjunto separado e declaram periodicidade mensal em cada um. Esses conjuntos aparecem como atrasados, porque a periodicidade declarada não combina com um conjunto que não muda mais.</li>
-    <li>Alguns portais bloqueiam acessos automatizados. Nos dias em que a API de um portal não responde, o painel mantém os números da última coleta bem-sucedida e mostra um aviso.</li>
+    <li>Alguns portais bloqueiam acessos automatizados, e a coleta roda em servidores do GitHub fora do Brasil. Quando a API de um portal não responde nem na segunda tentativa nem na repescagem do meio-dia, o painel mantém os números da última coleta bem-sucedida e mostra um aviso.</li>
+    <li>O site da Prefeitura de São Paulo proíbe no <code>robots.txt</code> o acesso automatizado aos arquivos, por isso ela ficou de fora.</li>
     <li>O Banco Central tem a maioria dos conjuntos. Por isso o ranking compara portais, e não a soma de todos os conjuntos.</li>
   </ul>
 
   <h2>Dados abertos do próprio observatório</h2>
   <p>A tabela de conjuntos está em <a href="dados/conjuntos.csv">CSV</a>, <a href="dados/conjuntos.parquet">Parquet</a> e <a href="dados/conjuntos.json">JSON</a>, e os endereços da amostra, em <a href="dados/enderecos.csv">CSV</a> e <a href="dados/enderecos.parquet">Parquet</a>. O histórico diário dos indicadores está em <a href="dados/historico.json">historico.json</a>, e o lakehouse completo, em Apache Iceberg, fica nos <a href="{{ URL_PROJETO }}/releases/tag/dados">releases do repositório</a>.</p>
+  <h3 id="feeds">Feeds RSS</h3>
+  <p>As mudanças dos últimos 30 dias (conjunto novo ou removido, arquivo que saiu do ar ou voltou, colunas que mudaram) também saem em feeds RSS, que um leitor de feeds como Feedly, Inoreader ou Thunderbird confere sozinho e avisa quando aparece um item novo. O <a href="feed.xml">feed geral</a> reúne todos os portais, e cada portal tem o seu:</p>
+  <ul>
+    {% for p in portais|sort(attribute="nome") %}<li><a href="feed-{{ p.id }}.xml">{{ p.nome }}</a></li>{% endfor %}
+  </ul>
 </article>
 {% endblock %}

@@ -1,10 +1,13 @@
-# Roda o observatório todo dia às 7h (horário de Brasília) e publica o painel no GitHub Pages.
+# Roda o observatório todo dia por volta das 7h (horário de Brasília) e publica o painel no GitHub Pages.
 # O lakehouse Iceberg fica guardado entre uma execução e outra como arquivo do release "dados".
 name: Observatório
 
 on:
   schedule:
-    - cron: "0 10 * * *"
+    # 6h37 em Brasília. Fora da hora cheia, quando o GitHub Actions tem mais fila e atrasa os agendamentos.
+    - cron: "37 9 * * *"
+    # Repescagem às 11h37: só roda se a coleta do dia não aconteceu ou falhou em algum portal.
+    - cron: "37 14 * * *"
   workflow_dispatch:
     inputs:
       limite:
@@ -25,8 +28,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  decidir:
+    name: Decidir se a execução é necessária
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rodar: ${{ steps.decisao.outputs.rodar }}
+    steps:
+      - name: Conferir a coleta de hoje
+        id: decisao
+        env:
+          AGENDAMENTO: ${{ github.event.schedule }}
+        run: |
+          if [ "$AGENDAMENTO" != "37 14 * * *" ]; then
+            echo "rodar=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import datetime as dt, json, urllib.request, zoneinfo
+          hoje = dt.datetime.now(zoneinfo.ZoneInfo("America/Sao_Paulo")).date().isoformat()
+          try:
+              endereco = "https://americolv.github.io/observatorio-dados-abertos/dados/ultima_execucao.json"
+              with urllib.request.urlopen(endereco, timeout=30) as resposta:
+                  resumo = json.load(resposta)
+              completa = resumo.get("data") == hoje and not any("erro" in p for p in resumo["portais"].values())
+          except Exception:
+              completa = False
+          print("rodar=" + ("false" if completa else "true"))
+          EOF
+          cat "$GITHUB_OUTPUT"
+
   coletar:
     name: Coletar, verificar e gerar o painel
+    needs: decidir
+    if: needs.decidir.outputs.rodar == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

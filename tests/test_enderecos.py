@@ -47,6 +47,37 @@ def test_sem_colunas_suficientes(colunas, portal):
     assert e.mapear_colunas(colunas, portal) is None
 
 
+def test_locais_de_votacao_do_tse():
+    tse = Portal("tse", "TSE", "Tribunal Superior Eleitoral", "Federal", "https://dadosabertos.tse.jus.br")
+    colunas = ["DT_GERACAO", "SG_UF", "CD_MUNICIPIO", "NM_MUNICIPIO", "NR_ZONA", "NM_LOCAL_VOTACAO",
+               "DS_LOCAL_VOTACAO_ENDERECO", "NM_BAIRRO", "NR_CEP"]
+    campos = e.mapear_colunas(colunas, tse)
+    assert (campos.logradouro, campos.bairro, campos.cep, campos.municipio, campos.uf) == (
+        "DS_LOCAL_VOTACAO_ENDERECO", "NM_BAIRRO", "NR_CEP", "NM_MUNICIPIO", "SG_UF")
+    assert campos.texto_livre  # o endereço vem por extenso, com o número junto
+    linha = ["31/12/2026", "TO", "73440", "PALMAS", "29", "ESCOLA X", "QUADRA 104 NORTE, 12", "#NULO#", "77006020"]
+    endereco = e.extrair_enderecos(colunas, [linha], campos, tse)[0]
+    assert (endereco.logradouro, endereco.numero, endereco.bairro) == ("QUADRA 104 NORTE", "12", None)
+
+
+@pytest.mark.parametrize("titulo, colunas, esperado", [
+    # Ocorrências policiais da PCES: o número do boletim e a data do fato bastam.
+    ("ROUBO EM RESIDENCIA", ["Nº OCORRÊNCIA", "DATA DO FATO", "MUNICÍPIO", "BAIRRO", "LOGRADOURO"], True),
+    ("Procedimentos instaurados", ["Nº PROCEDIMENTO", "Nº OCORRÊNCIA", "LOGRADOURO", "NÚMERO"], True),
+    # Uma linha por pessoa: chamadas do SAMU e matrículas de alunos.
+    ("Atendimentos 2024", ["data", "bairro", "endereco", "sexo", "idade"], True),
+    ("Alunos matriculados", ["NOME_ESCOLA", "ENDERECO", "NUMERO", "SEXO", "IDADE"], True),
+    ("Homicídios e feminicídios", ["Nº OCORRENCIA", "LOGRADOURO", "IDADE", "GENERO", "COR"], True),
+    ("Serviço de Atendimento Móvel de Urgência - SAMU 2016", ["data", "bairro", "endereco"], True),
+    # Prédios têm idade, e programas esportivos contam vagas por sexo: nada disso é dado de uma pessoa.
+    ("Condomínios de Fortaleza", ["id_condominio", "endereco", "idade", "qtd_elevadores"], False),
+    ("Projeto Atleta Cidadão", ["NÚCLEO", "ENDEREÇO", "TOTAL DE VAGAS", "SEXO M", "SEXO F"], False),
+    ("Escolas municipais", ["LOGRADOURO", "NUMERO", "BAIRRO"], False),
+])
+def test_dados_de_pessoas_ficam_fora_do_mapa(titulo, colunas, esperado):
+    assert e.dados_de_pessoas(titulo, colunas) is esperado
+
+
 # Partes do endereço -----------------------------------------------------------------------
 
 @pytest.mark.parametrize("texto, esperado", [
@@ -220,7 +251,8 @@ def test_escolher_candidatos():
     casos = [_estado("novo"), _estado("recente"), _estado("antigo"), _estado("falhou_ha_3"), _estado("falhou_ha_1"),
              _estado("mudou"), _estado("regras_antigas"), _estado("fora", resultado="quebrado"),
              _estado("velho", "DESCONTINUADO - Escolas"), _estado("sem_endereco", colunas=["NOME"]),
-             _estado("parquet", tipo="parquet")]
+             _estado("parquet", tipo="parquet"),
+             _estado("chamadas", "Chamadas atendidas", colunas=["ENDERECO", "BAIRRO", "SEXO", "IDADE"])]
     conjuntos, principais, esquemas, ultimas = [], {}, {}, {}
     for conjunto, principal, esquema, ultima in casos:
         conjuntos.append(conjunto)

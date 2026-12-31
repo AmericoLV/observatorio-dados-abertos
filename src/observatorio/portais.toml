@@ -54,3 +54,53 @@ esfera = "Municipal"
 url = "https://dados.pbh.gov.br"
 uf = "MG"
 municipio = "Belo Horizonte"
+
+[[portal]]
+id = "tse"
+nome = "TSE"
+orgao = "Tribunal Superior Eleitoral"
+esfera = "Federal"
+url = "https://dadosabertos.tse.jus.br"
+
+[[portal]]
+id = "es"
+nome = "Espírito Santo"
+orgao = "Governo do Estado do Espírito Santo"
+esfera = "Estadual"
+url = "https://dados.es.gov.br"
+uf = "ES"
+
+[[portal]]
+id = "pe"
+nome = "Pernambuco"
+orgao = "Governo do Estado de Pernambuco"
+esfera = "Estadual"
+url = "https://dados.pe.gov.br"
+uf = "PE"
+
+[[portal]]
+id = "recife"
+nome = "Recife"
+orgao = "Prefeitura do Recife"
+esfera = "Municipal"
+url = "https://dados.recife.pe.gov.br"
+uf = "PE"
+municipio = "Recife"
+
+[[portal]]
+id = "fortaleza"
+nome = "Fortaleza"
+orgao = "Prefeitura de Fortaleza"
+esfera = "Municipal"
+url = "https://dados.fortaleza.ce.gov.br"
+uf = "CE"
+municipio = "Fortaleza"
+
+[[portal]]
+id = "poa"
+nome = "Porto Alegre"
+orgao = "Prefeitura de Porto Alegre"
+esfera = "Municipal"
+url = "https://dadosabertos.poa.br"
+uf = "RS"
+municipio = "Porto Alegre"

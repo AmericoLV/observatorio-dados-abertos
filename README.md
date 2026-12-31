@@ -4,11 +4,11 @@
 [![Observatório](https://github.com/AmericoLV/observatorio-dados-abertos/actions/workflows/observatorio.yml/badge.svg)](https://github.com/AmericoLV/observatorio-dados-abertos/actions/workflows/observatorio.yml)
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 
-Todo dia, às 7h, este projeto confere a saúde de 7 portais públicos brasileiros de dados abertos e publica o resultado num painel:
+Todo dia, por volta das 7h, este projeto confere a saúde de 13 portais públicos brasileiros de dados abertos e publica o resultado num painel:
 
 ### [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/)
 
-Para cada um dos cerca de 5.700 conjuntos de dados, o observatório responde a quatro perguntas:
+Para cada um dos cerca de 7.400 conjuntos de dados, o observatório responde a quatro perguntas:
 
 | Dimensão | Pergunta |
 | --- | --- |
@@ -18,6 +18,10 @@ Para cada um dos cerca de 5.700 conjuntos de dados, o observatório responde a q
 | **Documentados** | A página tem descrição e informa de quanto em quanto tempo os dados mudam? |
 
 O [mapa](https://americolv.github.io/observatorio-dados-abertos/mapa.html) mostra se os endereços publicados nos conjuntos podem ser localizados: o observatório sorteia endereços de cada conjunto e procura cada um no CNEFE, o cadastro de endereços do IBGE.
+
+Cada conjunto também tem uma página com o histórico guardado no lakehouse: as versões dos metadados, os arquivos, as verificações, as colunas e as mudanças. As mudanças saem num [feed RSS](https://americolv.github.io/observatorio-dados-abertos/feed.xml), geral e por portal, para quem quiser ser avisado quando um arquivo sai do ar ou muda de colunas.
+
+[![Página de um conjunto, com as verificações e as versões guardadas no lakehouse](docs/conjunto.png)](https://americolv.github.io/observatorio-dados-abertos/conjunto/cvm/8477d824-5cae-4652-b2ff-6888e7f61678.html)
 
 Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o histórico fica num lakehouse em Apache Iceberg guardado nos releases do repositório e o painel é um site estático no GitHub Pages. O [manual do desenvolvedor](docs/manual-do-desenvolvedor.md) explica o funcionamento por dentro.
 
@@ -58,23 +62,29 @@ Primeira amostra (31/12/2026):
 | [dados.mg.gov.br](https://dados.mg.gov.br) | Governo de Minas Gerais | Estadual |
 | [dadosabertos.sp.gov.br](https://dadosabertos.sp.gov.br) | Governo de São Paulo | Estadual |
 | [dados.pbh.gov.br](https://dados.pbh.gov.br) | Prefeitura de Belo Horizonte | Municipal |
+| [dadosabertos.tse.jus.br](https://dadosabertos.tse.jus.br) | Tribunal Superior Eleitoral | Federal |
+| [dados.es.gov.br](https://dados.es.gov.br) | Governo do Espírito Santo | Estadual |
+| [dados.pe.gov.br](https://dados.pe.gov.br) | Governo de Pernambuco | Estadual |
+| [dados.recife.pe.gov.br](https://dados.recife.pe.gov.br) | Prefeitura do Recife | Municipal |
+| [dados.fortaleza.ce.gov.br](https://dados.fortaleza.ce.gov.br) | Prefeitura de Fortaleza | Municipal |
+| [dadosabertos.poa.br](https://dadosabertos.poa.br) | Prefeitura de Porto Alegre | Municipal |
 
-Todos usam o [CKAN](https://ckan.org) e respondem à API sem chave. O portal federal dados.gov.br ficou de fora porque a API dele exige cadastro. Para incluir outro portal CKAN, basta acrescentar um bloco em [`src/observatorio/portais.toml`](src/observatorio/portais.toml).
+Todos usam o [CKAN](https://ckan.org) e respondem à API sem chave. O portal federal dados.gov.br ficou de fora porque a API dele exige cadastro, e o da Prefeitura de São Paulo, porque o `robots.txt` dele proíbe o acesso automatizado aos arquivos. Os seis últimos da tabela entraram em 31/12/2026, escolhidos entre os portais CKAN que respondem a partir dos servidores do GitHub Actions e que publicam endereços: eles levam o mapa a Recife, Fortaleza, Porto Alegre, Espírito Santo e aos locais de votação do TSE. Para incluir outro portal CKAN, basta acrescentar um bloco em [`src/observatorio/portais.toml`](src/observatorio/portais.toml).
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
-    subgraph Fontes["7 portais CKAN"]
+    subgraph Fontes["13 portais CKAN"]
         API["API package_search"]
         ARQ["Arquivos dos conjuntos<br/>CSV, Parquet, ZIP, APIs"]
     end
-    subgraph Actions["GitHub Actions, todo dia às 7h"]
+    subgraph Actions["GitHub Actions, todo dia por volta das 7h"]
         COL["Coleta e normalização<br/>Python"]
         VER["Verificação dos arquivos<br/>HEAD e leitura por trechos"]
         END["Amostra de endereços<br/>geocodebr + CNEFE (IBGE)"]
         IND["Indicadores<br/>DuckDB"]
-        PAI["Painel e mapa<br/>Jinja2 + Leaflet"]
+        PAI["Painel, mapa, página de cada conjunto<br/>e feeds RSS: Jinja2 + Leaflet"]
     end
     subgraph Lake["Lakehouse Apache Iceberg<br/>PyIceberg + catálogo SQLite"]
         B["Bronze: bruto_conjuntos"]
@@ -91,7 +101,7 @@ flowchart LR
 
 ## O que acontece a cada execução
 
-1. **Coleta.** O workflow pede a lista completa de conjuntos de cada portal pela API `package_search`, em páginas de 500, em ordem fixa por nome, com uma pausa entre as páginas. Um portal que falha não interrompe os outros.
+1. **Coleta.** O workflow pede a lista completa de conjuntos de cada portal pela API `package_search`, em páginas de 500, em ordem fixa por nome, com uma pausa entre as páginas. Um portal que falha não interrompe os outros e é tentado de novo três minutos depois. Se ainda faltar algum portal, uma repescagem perto do meio-dia roda a coleta outra vez.
 2. **Camada bruta (bronze).** O JSON original de cada conjunto novo ou alterado vai para a tabela `bruto_conjuntos`. Se uma regra mudar, dá para reprocessar a camada prata a partir dele.
 3. **Histórico (SCD tipo 2).** As tabelas `conjuntos` e `recursos` guardam todas as versões, com `valido_de`, `valido_ate` e `atual`. Tudo acontece numa única transação Iceberg: a partição `atual=true` do portal é regravada e as versões fechadas são acrescentadas na partição `atual=false`.
 4. **Verificação dos arquivos.** Cada conjunto tem um arquivo principal, o mais recente, de preferência em formato de dados. Ele é conferido todo dia nos conjuntos diários e pelo menos uma vez por semana nos demais. Nas séries temporais do Banco Central (SGS), o observatório pede à API só o último valor, que também mostra a data do dado mais novo.
@@ -99,7 +109,7 @@ flowchart LR
 6. **Endereços.** Nos conjuntos com colunas de endereço, o observatório lê os primeiros 2 MB do arquivo principal, sorteia até 150 endereços e procura todos no CNEFE com o [geocodebr](https://github.com/ipea/geocodebr), do Ipea. Quando o arquivo também publica coordenadas, mede a distância entre o ponto publicado e o achado. A amostra de cada conjunto é refeita quando o arquivo muda e a cada 30 dias.
 7. **Indicadores (ouro).** O DuckDB calcula os indicadores de cada conjunto, organização e portal. O resumo do dia vai para `indicadores_diarios`.
 8. **Manutenção.** Snapshots com mais de 30 dias expiram, e os arquivos que nenhum snapshot usa são apagados, para o lakehouse não crescer sem controle.
-9. **Painel.** O site é gerado com Jinja2. Só o mapa usa um serviço externo: os blocos de fundo do OpenStreetMap. As tabelas de conjuntos e de endereços também são publicadas em CSV, Parquet e JSON.
+9. **Painel.** O site é gerado com Jinja2, com uma página para cada conjunto e feeds RSS das mudanças. Só o mapa usa um serviço externo: os blocos de fundo do OpenStreetMap. As tabelas de conjuntos e de endereços também são publicadas em CSV, Parquet e JSON.
 
 ## Tabelas do lakehouse
 
@@ -127,8 +137,11 @@ flowchart LR
 - **Classificação conservadora.** Acesso negado, limite de acessos, tempo esgotado e erro de certificado contam como "inconclusivo" e ficam fora do percentual de arquivos no ar, porque podem ser bloqueios ao próprio observatório, que roda em servidores fora do Brasil.
 - **Geolocalização sem API.** O geocodebr roda dentro da execução, sobre as tabelas do CNEFE (cerca de 1,1 GB, guardadas no cache do GitHub Actions), sem limite de consultas. Todos os endereços do dia vão numa única chamada, e só os municípios presentes na amostra são carregados na memória.
 - **Coordenadas em UTM.** A Prefeitura de Belo Horizonte publica pontos em UTM (SIRGAS 2000). A conversão para latitude e longitude usa a série de Krüger, com a zona deduzida do ponto achado, e os testes a comparam com o pyproj.
-- **Privacidade.** Das linhas dos arquivos, só as colunas de endereço e de coordenadas são lidas; o resto é descartado antes de qualquer gravação.
-- **Testes sem internet.** Os 108 testes simulam as respostas dos servidores, inclusive os pedidos por trechos, trocam o geocodebr por uma versão falsa e rodam no Linux e no Windows a cada envio.
+- **Privacidade.** Das linhas dos arquivos, só as colunas de endereço e de coordenadas são lidas; o resto é descartado antes de qualquer gravação. Conjuntos em que cada linha descreve uma pessoa ou uma ocorrência policial, como as chamadas do SAMU ou os boletins de ocorrência, ficam fora do mapa: o endereço pode ser a casa de uma vítima ou de um paciente.
+- **Página de cada conjunto.** Cerca de 7.400 páginas estáticas, geradas a cada execução a partir das tabelas do lakehouse. O endereço usa o id do CKAN, que não muda quando o conjunto é renomeado, e a página continua no ar quando o conjunto sai do portal.
+- **Feeds RSS.** Os eventos dos últimos 30 dias viram um feed RSS 2.0 geral e um por portal, gerados com a biblioteca padrão do Python.
+- **Repescagem.** Uma segunda execução agendada perto do meio-dia só coleta de novo quando a da manhã não aconteceu ou falhou em algum portal. Os horários evitam a hora cheia, quando o GitHub Actions tem mais fila e atrasa os agendamentos.
+- **Testes sem internet.** Os 127 testes simulam as respostas dos servidores, inclusive os pedidos por trechos, trocam o geocodebr por uma versão falsa e rodam no Linux e no Windows a cada envio.
 
 A [metodologia completa](https://americolv.github.io/observatorio-dados-abertos/metodologia.html) explica as regras de cada indicador e os limites da medição.
 
@@ -148,7 +161,7 @@ python -m observatorio executar --portais cvm,mg --limite-verificacoes 100
 python -m http.server 8000 --bind 127.0.0.1 --directory site          # abra http://127.0.0.1:8000
 ```
 
-Sem `--portais`, a coleta passa pelos 7 portais e leva alguns minutos. O lakehouse fica em `dados/lakehouse` e o painel em `site`. O comando `python -m observatorio painel` gera o painel de novo a partir do lakehouse, sem coletar nada.
+Sem `--portais`, a coleta passa pelos 13 portais e leva alguns minutos. O lakehouse fica em `dados/lakehouse` e o painel em `site`. O comando `python -m observatorio painel` gera o painel de novo a partir do lakehouse, sem coletar nada.
 
 Na primeira execução com endereços, o geocodebr baixa as tabelas do CNEFE (cerca de 1,1 GB) para o cache dele. Para pular a etapa de endereços, use `--sem-enderecos`.
 
@@ -226,4 +239,4 @@ O código está sob a [licença MIT](LICENSE). Os dados coletados continuam sob 
 
 ## English summary
 
-**Open Data Observatory** checks the health of 7 Brazilian government open data portals (about 5,700 datasets) every day and publishes the results at [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/). For each dataset it measures whether it is **up to date** against the publisher's own declared frequency, whether its main file is **online**, whether it is **open** (open license and open format) and whether it is **documented**. A scheduled GitHub Actions workflow collects CKAN metadata, keeps full history in an **Apache Iceberg** lakehouse (PyIceberg with a SQLite catalog, bronze/silver/gold layers, SCD type 2 written as a single Iceberg transaction), checks files with HTTP `HEAD` and `Range` requests (reading only a CSV header, a Parquet footer or a ZIP index), computes indicators with **DuckDB** and publishes a static dashboard on GitHub Pages. An address **map** samples up to 150 addresses from each dataset that publishes them, geocodes them against IBGE's national address file (CNEFE) with Ipea's **geocodebr**, and, when the dataset also publishes coordinates, measures how far the published point is from the geocoded one. In the first sample, 47% of 10,883 addresses matched the exact house number, and for those matches the geocoded point was a median of 13 m from the coordinates published by the portal itself. The lakehouse is persisted between runs as a GitHub release asset, so the whole project runs at no cost.
+**Open Data Observatory** checks the health of 13 Brazilian government open data portals (about 7,400 datasets) every day and publishes the results at [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/). For each dataset it measures whether it is **up to date** against the publisher's own declared frequency, whether its main file is **online**, whether it is **open** (open license and open format) and whether it is **documented**. A scheduled GitHub Actions workflow collects CKAN metadata, keeps full history in an **Apache Iceberg** lakehouse (PyIceberg with a SQLite catalog, bronze/silver/gold layers, SCD type 2 written as a single Iceberg transaction), checks files with HTTP `HEAD` and `Range` requests (reading only a CSV header, a Parquet footer or a ZIP index), computes indicators with **DuckDB** and publishes a static dashboard on GitHub Pages. An address **map** samples up to 150 addresses from each dataset that publishes them, geocodes them against IBGE's national address file (CNEFE) with Ipea's **geocodebr**, and, when the dataset also publishes coordinates, measures how far the published point is from the geocoded one. In the first sample, 47% of 10,883 addresses matched the exact house number, and for those matches the geocoded point was a median of 13 m from the coordinates published by the portal itself. Every dataset gets a static page with its history from the lakehouse (metadata versions, files, checks, columns and events), and the events are published as RSS feeds, one for all portals and one per portal. The lakehouse is persisted between runs as a GitHub release asset, so the whole project runs at no cost.

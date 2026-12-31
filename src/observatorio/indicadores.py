@@ -89,6 +89,7 @@ def avaliar_conjunto(conjunto: dict, principal: dict | None, ultima: dict | None
     data, fonte = data_de_atualizacao(conjunto, principal, ultima)
     dias = max((hoje - data).days, 0) if data else None
     periodicidade_dias = conjunto.get("periodicidade_dias")
+    prazo = None
     if periodicidade_dias:
         prazo = limite_de_dias(periodicidade_dias, fonte or "")
         situacao = "em_dia" if dias is not None and dias <= prazo else "atrasado"
@@ -122,6 +123,7 @@ def avaliar_conjunto(conjunto: dict, principal: dict | None, ultima: dict | None
         "data_atualizacao": data,
         "fonte_data": fonte,
         "dias_sem_atualizacao": dias,
+        "prazo_dias": prazo,
         "situacao": situacao,
         "atualizado": atualizado,
         "recurso_principal": (principal or {}).get("nome"),

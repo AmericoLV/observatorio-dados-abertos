@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block titulo %}{{ portal.nome }}{% endblock %}
+{% block cabeca %}<link rel="alternate" type="application/rss+xml" title="Mudanças no portal {{ portal.nome }} (RSS)" href="feed-{{ portal.id }}.xml">{% endblock %}
 {% macro barra(valor, rotulo, explicacao) -%}
 <div class="medida medida-larga">
   <span class="medida-rotulo">{{ rotulo }}<span class="sub">{{ explicacao }}</span></span>
@@ -78,7 +79,7 @@
       <tbody>
         {% for a in atrasados %}
         <tr>
-          <td><a href="{{ a.url_pagina }}">{{ a.titulo }}</a><span class="sub">{{ a.organizacao }}</span></td>
+          <td><a href="{{ a.pagina }}">{{ a.titulo }}</a><span class="sub">{{ a.organizacao }}</span></td>
           <td>{{ a.periodicidade_rotulo }}</td>
           <td>{{ a.data_atualizacao|data_br }}<span class="sub">{{ FONTES.get(a.fonte_data, "") }}</span></td>
           <td class="num">{{ a.dias_sem_atualizacao|numero }}</td>
@@ -101,7 +102,7 @@
       <tbody>
         {% for a in fora_do_ar %}
         <tr>
-          <td><a href="{{ a.url_pagina }}">{{ a.titulo }}</a></td>
+          <td><a href="{{ a.pagina }}">{{ a.titulo }}</a></td>
           <td>{% if a.url_principal %}<a href="{{ a.url_principal }}">{{ a.formato_principal }}</a>{% else %}Não informado{% endif %}</td>
           <td>{{ a.detalhe or RESULTADOS[a.resultado] }}</td>
           <td>{{ a.verificado_em|data_br }}</td>
@@ -144,6 +145,7 @@
 
 <section aria-labelledby="titulo-mudancas">
   <h2 id="titulo-mudancas">Mudanças dos últimos 30 dias</h2>
+  <p class="secao-lide"><a href="feed-{{ portal.id }}.xml">Assine as mudanças deste portal</a> num leitor de feeds RSS.</p>
   {% if eventos_portal %}
   <div class="rolagem">
     <table class="tabela">
@@ -153,7 +155,7 @@
         <tr>
           <td>{{ e.data|data_br }}</td>
           <td><span class="selo selo-{{ e.tipo }}">{{ TIPOS_DE_EVENTO[e.tipo] }}</span></td>
-          <td>{% if e.url_pagina %}<a href="{{ e.url_pagina }}">{{ e.titulo or "Não informado" }}</a>{% else %}{{ e.titulo or "Não informado" }}{% endif %}</td>
+          <td>{% if e.pagina or e.url_pagina %}<a href="{{ e.pagina or e.url_pagina }}">{{ e.titulo or "Não informado" }}</a>{% else %}{{ e.titulo or "Não informado" }}{% endif %}</td>
           <td>{{ e.detalhe or "" }}</td>
         </tr>
         {% endfor %}

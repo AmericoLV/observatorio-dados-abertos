@@ -61,7 +61,8 @@
     corpo.replaceChildren();
     for (const l of res.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA)) {
       const tr = document.createElement("tr");
-      tr.appendChild(celula(comSub(link(l.titulo, l.url_pagina), l.organizacao)));
+      // O título leva à página do conjunto no observatório, que tem o histórico e o link para o portal.
+      tr.appendChild(celula(comSub(link(l.titulo, l.pagina || l.url_pagina), l.organizacao)));
       tr.appendChild(celula(cfg.portais[l.portal] || l.portal));
       tr.appendChild(celula(l.periodicidade_rotulo));
       const dias = l.dias_sem_atualizacao == null ? "" : "há " + numero.format(l.dias_sem_atualizacao) + " dias";

@@ -30,7 +30,7 @@ import pyarrow as pa
 import requests
 
 from .config import Portal
-from .esquema import decodificar, escolher_delimitador, parece_html
+from .esquema import GZIP, MAXIMO_DESCOMPRIMIDO, abrir_amostra, decodificar, escolher_delimitador, parece_html
 from .indicadores import dia_local
 from .normalizacao import simplificar
 from .rede import ArquivoRemoto, LimiteDeLeitura, LimitePorServidor, Robots, SemLeituraParcial, servidor
@@ -82,7 +82,8 @@ NOMES_DE_COLUNA: dict[str, tuple[str, ...]] = {
                         "desc_logradouro", "sigla_tipo_logradouro"),
     "logradouro": ("nome_logradouro", "logradouro", "nm_logradouro", "no_logradouro", "ds_logradouro", "nome_logr",
                    "logr", "lograd", "endereco", "endereco_completo", "endereco_imovel", "endereco_instalacao",
-                   "endereco_unidade", "endereco_estabelecimento", "end", "rua"),
+                   "endereco_unidade", "endereco_estabelecimento", "end", "rua",
+                   "ds_endereco", "ds_local_votacao_endereco"),  # os dois últimos: locais de votação do TSE
     "numero": ("numero", "numero_imovel", "numero_logradouro", "numero_endereco", "numero_predial", "num",
                "num_imovel", "nr", "nro", "nr_imovel", "nu_numero", "numero_porta"),
     "complemento": ("complemento", "compl", "complemento_endereco"),
@@ -118,7 +119,8 @@ class Campos:
     @property
     def texto_livre(self) -> bool:
         """A coluna de logradouro é um endereço escrito por extenso ("Rua X, 10 - Centro")."""
-        return chave_coluna(self.logradouro).startswith("end")
+        chave = chave_coluna(self.logradouro)
+        return chave.startswith("end") or "endereco" in chave
 
     @property
     def tem_coordenadas(self) -> bool:
@@ -194,7 +196,7 @@ def tipo_na_frente(logradouro: str) -> str:
 _ESPACOS = re.compile(r"\s+")
 # Textos que os portais usam no lugar de um endereço ausente.
 _AUSENTES = {"-", "0", "nd", "n/d", "na", "n/a", "null", "none", "nao disponivel", "nao informado", "nao se aplica",
-             "sem informacao", "sem endereco", "ignorado", "desconhecido"}
+             "sem informacao", "sem endereco", "ignorado", "desconhecido", "#nulo#", "#ne#"}  # os dois últimos: TSE
 
 
 def limpar_texto(valor: str | None) -> str | None:
@@ -417,7 +419,13 @@ def baixar_inicio_zip(sessao: requests.Session, url: str, membro: str | None,
 
 
 def ler_tabela(dados: bytes, cortado: bool) -> tuple[list[str], list[list[str]]]:
-    """Colunas e linhas de um trecho de CSV. Num trecho cortado, a última linha, incompleta, é descartada."""
+    """Colunas e linhas de um trecho de CSV. Num trecho cortado, a última linha, incompleta, é descartada.
+
+    Um CSV comprimido com gzip é descomprimido antes; um arquivo binário levanta ValueError.
+    """
+    comprimido = dados.startswith(GZIP)
+    dados = abrir_amostra(dados)
+    cortado = cortado or (comprimido and len(dados) >= MAXIMO_DESCOMPRIMIDO)
     texto = decodificar(dados)
     if cortado:
         fim = texto.rfind("\n")
@@ -554,6 +562,31 @@ def descontinuado(titulo: str | None) -> bool:
     return bool(re.search(r"\b(descontinuad|desativad)", simplificar(titulo or "")))
 
 
+# Conjuntos em que cada linha descreve uma pessoa ou uma ocorrência policial ficam fora do mapa: o endereço pode ser
+# a casa de uma vítima ou de um paciente. Os nomes são comparados depois de chave_coluna(): "Nº OCORRÊNCIA" vira
+# "no_ocorrencia". "idade" sozinha não basta, porque também aparece como idade de prédios.
+COLUNAS_DE_PESSOAS = frozenset({
+    "sexo", "genero", "identidade_de_genero", "orientacao_sexual", "cutis", "raca", "raca_cor", "cor_raca",
+    "cor_da_pele", "etnia", "data_nascimento", "data_de_nascimento", "dt_nascimento", "faixa_etaria",
+    "idade_vitima", "sexo_vitima", "paciente", "nome_paciente",
+})
+COLUNAS_DE_OCORRENCIAS = frozenset({
+    "n_ocorrencia", "no_ocorrencia", "nr_ocorrencia", "num_ocorrencia", "numero_ocorrencia", "numero_da_ocorrencia",
+    "data_do_fato", "hora_do_fato", "tipo_de_boletim", "boletim_de_ocorrencia",
+})
+_TITULO_SENSIVEL = re.compile(
+    r"\b(violencia|homicid|feminicid|estupro|latrocin|roubo|furto|crime|criminal|samu|"
+    r"atendimento movel de urgencia|obito|suicid)")
+
+
+def dados_de_pessoas(titulo: str | None, colunas: list[str] | None) -> bool:
+    """O conjunto descreve pessoas ou ocorrências policiais, e os endereços dele não vão para o mapa."""
+    chaves = {chave_coluna(coluna) for coluna in colunas or []}
+    if chaves & (COLUNAS_DE_PESSOAS | COLUNAS_DE_OCORRENCIAS):
+        return True
+    return bool(_TITULO_SENSIVEL.search(simplificar(titulo or "")))
+
+
 def escolher_candidatos(
     conjuntos: list[dict],
     principais: dict[tuple[str, str], dict],
@@ -567,7 +600,8 @@ def escolher_candidatos(
     """Conjuntos cuja amostra de endereços deve ser feita hoje.
 
     Entram os conjuntos cujo arquivo principal (CSV ou ZIP com CSV) estava no ar na última verificação e tem
-    colunas de endereço. Primeiro os que nunca foram amostrados, os que mudaram de arquivo e os amostrados com
+    colunas de endereço, menos os que descrevem pessoas ou ocorrências policiais (dados_de_pessoas).
+    Primeiro os que nunca foram amostrados, os que mudaram de arquivo e os amostrados com
     regras antigas, depois os de amostra mais antiga: a amostra é refeita a cada 30 dias, e uma tentativa que
     falhou, depois de 2.
     """
@@ -584,6 +618,8 @@ def escolher_candidatos(
         if not principal.get("url") or verificacao.get("url") != principal["url"]:
             continue
         if mapear_colunas(esquema.get("colunas") or [], portal) is None:
+            continue
+        if dados_de_pessoas(conjunto.get("titulo"), esquema.get("colunas")):
             continue
         anterior = anteriores.get(chave)
         if (anterior is None or anterior.get("url") != principal["url"]

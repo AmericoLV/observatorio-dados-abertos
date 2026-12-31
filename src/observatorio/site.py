@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import hashlib
 import io
 import json
+import re
 import shutil
+import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from email.utils import format_datetime
 from importlib import resources
 from pathlib import Path
 
@@ -18,7 +22,9 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from . import __version__
 from .config import FUSO, URL_PAINEL, URL_PROJETO, Portal
 from .enderecos import PRECISOES
+from .esquema import mudanca_de_colunas, nomes_das_colunas
 from .indicadores import FONTES, RESULTADOS, SITUACOES
+from .normalizacao import CAMPOS_VERSIONADOS_CONJUNTO
 
 TIPOS_DE_EVENTO = {
     "conjunto_novo": "Conjunto novo",
@@ -46,6 +52,34 @@ CAMPOS_ENDERECOS = [
     "municipio", "uf", "lat", "lon", "precisao", "tipo_resultado", "desvio_metros", "endereco_encontrado",
     "lat_publicada", "lon_publicada", "distancia_m",
 ]
+# Nomes dos campos versionados do conjunto, como aparecem na página de cada conjunto.
+ROTULOS_CAMPOS = {
+    "nome": "Nome no endereço da página",
+    "titulo": "Título",
+    "organizacao": "Organização",
+    "licenca": "Licença",
+    "tem_descricao": "Tem descrição",
+    "periodicidade_texto": "Periodicidade declarada",
+    "data_arquivos": "Data do arquivo mais recente",
+    "n_recursos": "Número de arquivos",
+    "formatos": "Formatos",
+    "codigo_sgs": "Código da série no SGS",
+}
+VERIFICACOES_NA_PAGINA = 30
+ARQUIVOS_NA_PAGINA = 15
+COLUNAS_NA_PAGINA = 60
+MAXIMO_ITENS_FEED = 200
+ATOM = "http://www.w3.org/2005/Atom"
+_ID_SEGURO = re.compile(r"[A-Za-z0-9_-]{1,100}")
+
+
+def caminho_conjunto(portal: str, conjunto_id: str) -> str:
+    """Endereço da página de um conjunto, relativo à raiz do painel.
+
+    O id do CKAN não muda quando o conjunto é renomeado, por isso o endereço usa o id, e não o nome.
+    """
+    nome = conjunto_id if _ID_SEGURO.fullmatch(conjunto_id) else hashlib.sha1(conjunto_id.encode()).hexdigest()[:20]
+    return f"conjunto/{portal}/{nome}.html"
 
 
 # Filtros de formatação ---------------------------------------------------------------------
@@ -94,11 +128,58 @@ def metros(valor) -> str:
     return f"{valor / 1000:.1f} km".replace(".", ",")
 
 
+def tamanho(valor) -> str:
+    """Tamanho de arquivo em bytes, KB, MB ou GB, com uma casa decimal."""
+    if valor is None:
+        return "Sem dados"
+    for unidade, fator in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if valor >= fator:
+            return f"{valor / fator:.1f} {unidade}".replace(".", ",")
+    return f"{int(valor)} bytes"
+
+
+def data_hora(valor) -> str:
+    """Data e hora no horário de Brasília."""
+    if not valor:
+        return "Não informado"
+    if isinstance(valor, str):
+        valor = dt.datetime.fromisoformat(valor)
+    if valor.tzinfo is None:
+        valor = valor.replace(tzinfo=dt.UTC)
+    return valor.astimezone(FUSO).strftime("%d/%m/%Y %H:%M")
+
+
+def duracao(milissegundos) -> str:
+    """Tempo de resposta em milissegundos ou, a partir de 1 segundo, em segundos com uma casa decimal."""
+    if milissegundos is None:
+        return "Sem dados"
+    if milissegundos < 1000:
+        return f"{int(milissegundos)} ms"
+    return f"{milissegundos / 1000:.1f} s".replace(".", ",")
+
+
+def valor_legivel(valor) -> str:
+    """Um valor de campo versionado escrito para pessoas."""
+    if valor is None or valor == "" or valor == []:
+        return "Não informado"
+    if isinstance(valor, bool):
+        return "Sim" if valor else "Não"
+    if isinstance(valor, dt.datetime):
+        return data_hora(valor)
+    if isinstance(valor, dt.date):
+        return data_br(valor)
+    if isinstance(valor, list):
+        return ", ".join(str(item) for item in valor)
+    if isinstance(valor, int):
+        return numero(valor)
+    return str(valor)
+
+
 def _ambiente() -> Environment:
     ambiente = Environment(loader=PackageLoader("observatorio", "templates"),
                            autoescape=select_autoescape(["html"]), trim_blocks=True, lstrip_blocks=True)
     ambiente.filters.update(numero=numero, porcentagem=porcentagem, data_br=data_br, nivel=nivel, dias=dias,
-                            metros=metros)
+                            metros=metros, tamanho=tamanho, data_hora=data_hora, duracao=duracao)
     ambiente.globals.update(SITUACOES=SITUACOES, RESULTADOS=RESULTADOS, FONTES=FONTES,
                             TIPOS_DE_EVENTO=TIPOS_DE_EVENTO, URL_PROJETO=URL_PROJETO, URL_PAINEL=URL_PAINEL,
                             PRECISOES=PRECISOES, CORES_PRECISAO=CORES_PRECISAO, versao=__version__)
@@ -162,7 +243,8 @@ def _publico(avaliado: dict) -> list:
 def _escrever_dados(pasta: Path, avaliados: list[dict], portais_painel: list[dict], historico: list[dict],
                     eventos: list[dict], resumo: dict) -> None:
     pasta.mkdir(parents=True, exist_ok=True)
-    compacto = {"campos": CAMPOS_PUBLICOS, "linhas": [_publico(a) for a in avaliados]}
+    # O JSON alimenta a tabela de conjuntos do painel e também leva o endereço da página de cada conjunto.
+    compacto = {"campos": [*CAMPOS_PUBLICOS, "pagina"], "linhas": [[*_publico(a), a.get("pagina")] for a in avaliados]}
     (pasta / "conjuntos.json").write_text(json.dumps(compacto, ensure_ascii=False, separators=(",", ":")),
                                           encoding="utf-8")
     tabela = pa.Table.from_pylist([{c: a.get(c) for c in [*CAMPOS_PUBLICOS, "conjunto_id", "formatos"]}
@@ -184,13 +266,146 @@ def _escrever_dados(pasta: Path, avaliados: list[dict], portais_painel: list[dic
                                                 encoding="utf-8")
 
 
+# Página de cada conjunto -------------------------------------------------------------------
+
+def montar_versoes(versoes: list[dict]) -> list[dict]:
+    """As versões de um conjunto (SCD tipo 2), da mais nova para a mais antiga, com o que mudou em cada uma."""
+    ordenadas = sorted(versoes, key=lambda v: (v["valido_de"] or dt.date.min, bool(v["atual"])))
+    linhas = []
+    anterior = None
+    for versao in ordenadas:
+        mudancas = []
+        if anterior is not None:
+            for campo in CAMPOS_VERSIONADOS_CONJUNTO:
+                if anterior.get(campo) != versao.get(campo):
+                    mudancas.append({"campo": ROTULOS_CAMPOS.get(campo, campo),
+                                     "antes": valor_legivel(anterior.get(campo)),
+                                     "depois": valor_legivel(versao.get(campo))})
+        linhas.append({"valido_de": versao["valido_de"], "valido_ate": versao["valido_ate"],
+                       "atual": bool(versao["atual"]), "hash": (versao.get("hash_atributos") or "")[:10],
+                       "mudancas": mudancas, "primeira": anterior is None})
+        anterior = versao
+    return linhas[::-1]
+
+
+def montar_recursos(recursos: list[dict], url_principal: str | None) -> dict:
+    """Os arquivos que o conjunto tem hoje, com o número de versões guardadas de cada um."""
+    por_id: dict[str, list[dict]] = defaultdict(list)
+    for recurso in recursos:
+        por_id[recurso["recurso_id"]].append(recurso)
+    atuais, removidos = [], 0
+    for lista in por_id.values():
+        atual = next((r for r in lista if r["atual"]), None)
+        if atual is None:
+            removidos += 1
+            continue
+        atuais.append({**atual, "n_versoes": len(lista),
+                       "principal": bool(url_principal) and atual.get("url") == url_principal})
+
+    def ordem(recurso: dict):
+        momento = recurso.get("modificado_em") or recurso.get("criado_em")
+        return (not recurso["principal"], -(momento.timestamp() if momento else 0), recurso.get("nome") or "")
+
+    atuais.sort(key=ordem)
+    return {"lista": atuais[:ARQUIVOS_NA_PAGINA], "total": len(atuais), "removidos": removidos}
+
+
+def montar_esquemas(esquemas: list[dict]) -> list[dict]:
+    """As colunas do arquivo principal a cada mudança, da leitura mais nova para a mais antiga."""
+    linhas = []
+    anterior = None
+    for esquema in sorted(esquemas, key=lambda e: e["verificado_em"]):
+        colunas = esquema.get("colunas") or []
+        mudanca = None
+        if anterior is not None:
+            mudanca = mudanca_de_colunas(anterior.get("tipo"), anterior.get("colunas") or [], esquema.get("tipo"),
+                                         colunas)
+            if mudanca is None:
+                mudanca = (f"o arquivo principal passou de {(anterior.get('tipo') or '?').upper()} para "
+                           f"{(esquema.get('tipo') or '?').upper()}, com as mesmas colunas")
+        linhas.append({
+            "verificado_em": esquema["verificado_em"], "tipo": esquema.get("tipo"), "membro": esquema.get("membro"),
+            "n_colunas": esquema.get("n_colunas") or len(colunas),
+            "colunas": nomes_das_colunas(esquema.get("tipo"), colunas)[:COLUNAS_NA_PAGINA],
+            "mais": max(len(colunas) - COLUNAS_NA_PAGINA, 0), "mudanca": mudanca,
+        })
+        anterior = esquema
+    return linhas[::-1]
+
+
+def _mais_novos(linhas: list[dict], *colunas: str) -> list[dict]:
+    return sorted(linhas, key=lambda linha: tuple(str(linha.get(c)) for c in colunas), reverse=True)
+
+
+# Feeds RSS ---------------------------------------------------------------------------------
+
+def _momento(evento: dict) -> dt.datetime:
+    momento = evento.get("registrado_em")
+    if isinstance(momento, str):
+        momento = dt.datetime.fromisoformat(momento)
+    if momento is None:
+        momento = dt.datetime.combine(evento["data"], dt.time(10), tzinfo=dt.UTC)
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=dt.UTC)
+    return momento.astimezone(dt.UTC)
+
+
+def descrever_evento(evento: dict) -> str:
+    """O texto de um evento no feed."""
+    detalhe = evento.get("detalhe")
+    textos = {
+        "conjunto_novo": "O conjunto apareceu no catálogo do portal.",
+        "conjunto_removido": "O conjunto saiu do catálogo do portal.",
+        "arquivo_fora_do_ar": "O arquivo principal do conjunto deixou de responder" + (f": {detalhe}." if detalhe
+                                                                                        else "."),
+        "arquivo_voltou": "O arquivo principal do conjunto voltou a responder.",
+        "colunas_mudaram": "As colunas do arquivo principal mudaram" + (f": {detalhe}." if detalhe else "."),
+    }
+    texto = textos.get(evento["tipo"], detalhe or "")
+    if evento.get("url_pagina"):
+        texto += f" Página do conjunto no portal: {evento['url_pagina']}"
+    return texto
+
+
+def escrever_feed(caminho: Path, titulo: str, descricao: str, link: str, eventos: list[dict],
+                  agora: dt.datetime) -> None:
+    """Feed RSS 2.0 com as mudanças, da mais recente para a mais antiga.
+
+    Um leitor de feeds (Feedly, Inoreader, Thunderbird, Outlook) confere o arquivo de tempos em tempos e
+    avisa quando aparece um item novo.
+    """
+    ET.register_namespace("atom", ATOM)
+    rss = ET.Element("rss", {"version": "2.0"})
+    canal = ET.SubElement(rss, "channel")
+    for tag, texto in (("title", titulo), ("link", link), ("description", descricao), ("language", "pt-BR"),
+                       ("lastBuildDate", format_datetime(agora.astimezone(dt.UTC), usegmt=True)),
+                       ("generator", f"Observatório dos Dados Abertos {__version__}")):
+        ET.SubElement(canal, tag).text = texto
+    ET.SubElement(canal, f"{{{ATOM}}}link", {"href": URL_PAINEL + caminho.name, "rel": "self",
+                                             "type": "application/rss+xml"})
+    for evento in eventos[:MAXIMO_ITENS_FEED]:
+        momento = _momento(evento)
+        item = ET.SubElement(canal, "item")
+        titulo_item = f"{TIPOS_DE_EVENTO.get(evento['tipo'], evento['tipo'])}: " \
+                      f"{evento.get('titulo') or 'conjunto sem título'} ({evento['portal_nome']})"
+        ET.SubElement(item, "title").text = titulo_item
+        ET.SubElement(item, "link").text = URL_PAINEL + (evento.get("pagina") or f"portal-{evento['portal']}.html")
+        ET.SubElement(item, "description").text = descrever_evento(evento)
+        ET.SubElement(item, "category").text = evento["portal_nome"]
+        ET.SubElement(item, "guid", {"isPermaLink": "false"}).text = (
+            f"observatorio:{evento['portal']}:{evento['conjunto_id']}:{evento['tipo']}:{momento.isoformat()}")
+        ET.SubElement(item, "pubDate").text = format_datetime(momento, usegmt=True)
+    ET.indent(rss, space="  ")
+    ET.ElementTree(rss).write(caminho, encoding="utf-8", xml_declaration=True)
+
+
 def _escrever_mapa(pasta: Path, mapa: dict) -> None:
     """Os pontos do mapa (JSON compacto) e os endereços da amostra em CSV e Parquet."""
     pasta.mkdir(parents=True, exist_ok=True)
-    campos_conjunto = ["portal", "portal_nome", "conjunto_id", "titulo", "url_pagina"]
+    campos_conjunto = ["portal", "portal_nome", "conjunto_id", "titulo", "url_pagina", "pagina"]
     compacto = {
         "precisoes": list(PRECISOES),
-        "conjuntos": [[c[campo] for campo in campos_conjunto] for c in mapa["conjuntos"]],
+        "conjuntos": [[c.get(campo) for campo in campos_conjunto] for c in mapa["conjuntos"]],
         "campos_conjunto": campos_conjunto,
         "pontos": mapa["pontos"],
     }
@@ -213,12 +428,25 @@ def _escrever_mapa(pasta: Path, mapa: dict) -> None:
 
 def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal: list[dict],
           por_organizacao: list[dict], historico: list[dict], eventos: list[dict], resumo: dict,
-          agora: dt.datetime, mapa: dict | None = None) -> None:
+          agora: dt.datetime, mapa: dict | None = None, historicos: dict | None = None) -> None:
+    """Gera o painel inteiro na pasta.
+
+    `historicos` traz, para cada (portal, conjunto_id), as versões, os arquivos, as verificações, as colunas e os
+    eventos guardados no lakehouse; com eles, cada conjunto ganha uma página própria.
+    """
     pasta = Path(pasta)
     if pasta.exists():
         shutil.rmtree(pasta)
     (pasta / "assets").mkdir(parents=True)
     ambiente = _ambiente()
+    historicos = historicos or {}
+    por_chave = {(a["portal"], a["conjunto_id"]): a for a in avaliados}
+    for chave, avaliado in por_chave.items():
+        avaliado["pagina"] = caminho_conjunto(*chave)
+    # Conjuntos que saíram do portal também ganham uma página, com o histórico guardado até a saída.
+    removidos = {chave: h for chave, h in historicos.items() if chave not in por_chave and h.get("versoes")}
+    paginas_conjuntos = {**{chave: a["pagina"] for chave, a in por_chave.items()},
+                         **{chave: caminho_conjunto(*chave) for chave in removidos}}
 
     agregados = {linha["portal"]: linha for linha in por_portal}
     series: dict[str, list[tuple[dt.date, float]]] = defaultdict(list)
@@ -249,7 +477,8 @@ def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal:
     paginas = {(a["portal"], a["conjunto_id"]): a["url_pagina"] for a in avaliados}
     eventos_painel = sorted(
         ({**e, "portal_nome": nomes.get(e["portal"], e["portal"]),
-          "url_pagina": paginas.get((e["portal"], e["conjunto_id"]))} for e in eventos),
+          "url_pagina": paginas.get((e["portal"], e["conjunto_id"])),
+          "pagina": paginas_conjuntos.get((e["portal"], e["conjunto_id"]))} for e in eventos),
         key=lambda e: (e["data"], str(e.get("registrado_em"))), reverse=True,
     )
 
@@ -268,10 +497,13 @@ def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal:
     }
 
     def escrever(nome: str, modelo: str, **extra) -> None:
-        html = ambiente.get_template(modelo).render(**contexto, **extra, pagina=nome)
+        # raiz: o caminho de volta à raiz do painel, para as páginas que ficam em subpastas.
+        html = ambiente.get_template(modelo).render(**{"raiz": "", **contexto, **extra}, pagina=nome)
         (pasta / nome).write_text(html, encoding="utf-8")
 
     mapa = mapa or {"totais": {"n_conjuntos": 0, "n_amostra": 0}, "conjuntos": [], "pontos": [], "linhas": []}
+    for conjunto in mapa["conjuntos"]:
+        conjunto["pagina"] = paginas_conjuntos.get((conjunto["portal"], conjunto["conjunto_id"]))
     escrever("index.html", "index.html")
     escrever("conjuntos.html", "conjuntos.html")
     escrever("mapa.html", "mapa.html", mapa=mapa,
@@ -293,6 +525,43 @@ def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal:
                  eventos_portal=[e for e in eventos_painel if e["portal"] == portal["id"]][:30],
                  periodicidades=Counter(a["periodicidade_rotulo"] for a in deste).most_common(),
                  estrelas=Counter(a["estrelas"] for a in deste))
+
+    # Uma página por conjunto, com o histórico guardado no lakehouse ---------------------------
+    portais_por_id = {p.id: p for p in portais}
+    amostras_mapa = {(c["portal"], c["conjunto_id"]): c for c in mapa["conjuntos"]}
+    rotulos_versionados = [ROTULOS_CAMPOS[c][0].lower() + ROTULOS_CAMPOS[c][1:] for c in CAMPOS_VERSIONADOS_CONJUNTO
+                           if c in ROTULOS_CAMPOS]
+    vazio = {"versoes": [], "recursos": [], "verificacoes": [], "esquemas": [], "eventos": []}
+    for portal_id in {chave[0] for chave in paginas_conjuntos}:
+        (pasta / "conjunto" / portal_id).mkdir(parents=True, exist_ok=True)
+    for chave, caminho in paginas_conjuntos.items():
+        h = historicos.get(chave) or vazio
+        avaliado = por_chave.get(chave)
+        ultima = max(h["versoes"], key=lambda v: (v["valido_de"] or dt.date.min, bool(v["atual"])), default=None)
+        base = avaliado or ultima or {}
+        verificacoes = _mais_novos(h["verificacoes"], "verificado_em")
+        escrever(caminho, "conjunto.html", raiz="../../", secao="conjuntos.html",
+                 portal=portais_por_id.get(chave[0]), portal_no_painel=chave[0] in no_painel,
+                 conjunto={"portal": chave[0], "conjunto_id": chave[1], "titulo": base.get("titulo") or "Sem título",
+                           "organizacao": base.get("organizacao"), "url_pagina": base.get("url_pagina")},
+                 a=avaliado, removido_em=None if avaliado else (ultima or {}).get("valido_ate"),
+                 versoes=montar_versoes(h["versoes"]),
+                 arquivos=montar_recursos(h["recursos"], (avaliado or {}).get("url_principal")),
+                 verificacoes=verificacoes[:VERIFICACOES_NA_PAGINA], n_verificacoes=len(verificacoes),
+                 esquemas=montar_esquemas(h["esquemas"]),
+                 eventos_conjunto=_mais_novos(h["eventos"], "data", "registrado_em"),
+                 amostra=amostras_mapa.get(chave), campos_versionados=rotulos_versionados)
+
+    # Feeds RSS: um com todas as mudanças e um por portal ---------------------------------------
+    escrever_feed(pasta / "feed.xml", "Observatório dos Dados Abertos: mudanças nos portais",
+                  f"Conjuntos novos e removidos, arquivos que saíram do ar ou voltaram e colunas que mudaram nos "
+                  f"{len(portais_painel)} portais públicos de dados abertos acompanhados pelo observatório.",
+                  URL_PAINEL, eventos_painel, agora)
+    for portal in portais_painel:
+        escrever_feed(pasta / f"feed-{portal['id']}.xml", f"Observatório dos Dados Abertos: {portal['nome']}",
+                      f"Mudanças nos conjuntos de dados do portal {portal['nome']} ({portal['orgao']}).",
+                      f"{URL_PAINEL}portal-{portal['id']}.html",
+                      [e for e in eventos_painel if e["portal"] == portal["id"]], agora)
 
     estaticos = resources.files("observatorio").joinpath("estaticos")
     for arquivo in estaticos.iterdir():
