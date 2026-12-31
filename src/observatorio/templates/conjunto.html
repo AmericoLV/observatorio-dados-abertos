@@ -6,7 +6,7 @@
 {% block conteudo %}
 <nav class="trilha" aria-label="Você está em"><a href="{{ raiz }}index.html">Visão geral</a> <span aria-hidden="true">›</span> {% if portal_no_painel %}<a href="{{ raiz }}portal-{{ portal.id }}.html">{{ portal.nome }}</a>{% else %}{{ portal.nome }}{% endif %} <span aria-hidden="true">›</span> <a href="{{ raiz }}conjuntos.html?portal={{ portal.id }}">Conjuntos</a></nav>
 <section class="abertura">
-  <p class="sobretitulo">{{ portal.nome }}{% if conjunto.organizacao and conjunto.organizacao != "Não informado" %} · {{ conjunto.organizacao }}{% endif %}</p>
+  <p class="sobretitulo">{{ portal.nome }}{% if conjunto.organizacao and conjunto.organizacao not in ("Não informado", portal.nome) %} · {{ conjunto.organizacao }}{% endif %}</p>
   <h1>{{ conjunto.titulo }}</h1>
   <p class="lide">{% if conjunto.url_pagina %}<a href="{{ conjunto.url_pagina }}">Ver o conjunto no portal {{ portal.nome }}</a>. {% endif %}O histórico desta página vem do lakehouse do observatório, que guarda cada versão dos metadados e cada verificação do arquivo principal.</p>
 </section>

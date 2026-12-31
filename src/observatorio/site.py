@@ -529,7 +529,8 @@ def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal:
     # Uma página por conjunto, com o histórico guardado no lakehouse ---------------------------
     portais_por_id = {p.id: p for p in portais}
     amostras_mapa = {(c["portal"], c["conjunto_id"]): c for c in mapa["conjuntos"]}
-    rotulos_versionados = [ROTULOS_CAMPOS[c].lower() for c in CAMPOS_VERSIONADOS_CONJUNTO if c in ROTULOS_CAMPOS]
+    rotulos_versionados = [ROTULOS_CAMPOS[c][0].lower() + ROTULOS_CAMPOS[c][1:] for c in CAMPOS_VERSIONADOS_CONJUNTO
+                           if c in ROTULOS_CAMPOS]
     vazio = {"versoes": [], "recursos": [], "verificacoes": [], "esquemas": [], "eventos": []}
     for portal_id in {chave[0] for chave in paginas_conjuntos}:
         (pasta / "conjunto" / portal_id).mkdir(parents=True, exist_ok=True)

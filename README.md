@@ -21,6 +21,8 @@ O [mapa](https://americolv.github.io/observatorio-dados-abertos/mapa.html) mostr
 
 Cada conjunto também tem uma página com o histórico guardado no lakehouse: as versões dos metadados, os arquivos, as verificações, as colunas e as mudanças. As mudanças saem num [feed RSS](https://americolv.github.io/observatorio-dados-abertos/feed.xml), geral e por portal, para quem quiser ser avisado quando um arquivo sai do ar ou muda de colunas.
 
+[![Página de um conjunto, com as verificações e as versões guardadas no lakehouse](docs/conjunto.png)](https://americolv.github.io/observatorio-dados-abertos/conjunto/cvm/8477d824-5cae-4652-b2ff-6888e7f61678.html)
+
 Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o histórico fica num lakehouse em Apache Iceberg guardado nos releases do repositório e o painel é um site estático no GitHub Pages. O [manual do desenvolvedor](docs/manual-do-desenvolvedor.md) explica o funcionamento por dentro.
 
 ![Painel do observatório](docs/painel.png)
