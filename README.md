@@ -33,6 +33,20 @@ Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o hist�
 
 Os números mudam a cada coleta; os do dia estão no [painel](https://americolv.github.io/observatorio-dados-abertos/).
 
+## Mapa dos endereços
+
+Muitos conjuntos publicam endereços: empresas, escolas, licenças, acidentes de trânsito. O observatório sorteia até 150 endereços do arquivo principal de cada um e procura cada endereço no CNEFE, o cadastro de endereços do IBGE, com o [geocodebr](https://github.com/ipea/geocodebr), do Ipea. Cada ponto do [mapa](https://americolv.github.io/observatorio-dados-abertos/mapa.html) é um endereço, na cor da precisão com que foi achado.
+
+[![Mapa dos endereços de Belo Horizonte](docs/mapa.png)](https://americolv.github.io/observatorio-dados-abertos/mapa.html?portal=pbh)
+
+Primeira amostra (31/12/2026):
+
+- **Tamanho:** 101 conjuntos com endereços, em 4 portais, e 10.883 endereços procurados no CNEFE.
+- **Precisão:** 47% dos endereços foram achados no número exato e 91% ao menos na rua. Só 5% ficaram no município ou não foram achados.
+- **Comparação com as coordenadas publicadas:** 35 conjuntos também publicam coordenadas. Nos 2.190 endereços achados no número exato, o ponto do CNEFE ficou a 13 m da coordenada publicada, na mediana, e 97% ficaram a menos de 100 m.
+- **Belo Horizonte:** a Prefeitura tem 91 dos 101 conjuntos, com 49% dos endereços no número exato e 93% ao menos na rua. No cadastro de atividades econômicas, são 89% no número exato.
+- **Endereços por extenso:** no cadastro de bens tombados de Minas Gerais, o endereço é um texto livre, às vezes com o nome do prédio no lugar da rua, e 47% dos endereços só foram achados no município.
+
 ## Portais monitorados
 
 | Portal | Órgão | Esfera |
@@ -212,4 +226,4 @@ O código está sob a [licença MIT](LICENSE). Os dados coletados continuam sob 
 
 ## English summary
 
-**Open Data Observatory** checks the health of 7 Brazilian government open data portals (about 5,700 datasets) every day and publishes the results at [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/). For each dataset it measures whether it is **up to date** against the publisher's own declared frequency, whether its main file is **online**, whether it is **open** (open license and open format) and whether it is **documented**. A scheduled GitHub Actions workflow collects CKAN metadata, keeps full history in an **Apache Iceberg** lakehouse (PyIceberg with a SQLite catalog, bronze/silver/gold layers, SCD type 2 written as a single Iceberg transaction), checks files with HTTP `HEAD` and `Range` requests (reading only a CSV header, a Parquet footer or a ZIP index), computes indicators with **DuckDB** and publishes a static dashboard on GitHub Pages. An address **map** samples up to 150 addresses from each dataset that publishes them, geocodes them against IBGE's national address file (CNEFE) with Ipea's **geocodebr**, and, when the dataset also publishes coordinates, measures how far the published point is from the geocoded one. The lakehouse is persisted between runs as a GitHub release asset, so the whole project runs at no cost.
+**Open Data Observatory** checks the health of 7 Brazilian government open data portals (about 5,700 datasets) every day and publishes the results at [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/). For each dataset it measures whether it is **up to date** against the publisher's own declared frequency, whether its main file is **online**, whether it is **open** (open license and open format) and whether it is **documented**. A scheduled GitHub Actions workflow collects CKAN metadata, keeps full history in an **Apache Iceberg** lakehouse (PyIceberg with a SQLite catalog, bronze/silver/gold layers, SCD type 2 written as a single Iceberg transaction), checks files with HTTP `HEAD` and `Range` requests (reading only a CSV header, a Parquet footer or a ZIP index), computes indicators with **DuckDB** and publishes a static dashboard on GitHub Pages. An address **map** samples up to 150 addresses from each dataset that publishes them, geocodes them against IBGE's national address file (CNEFE) with Ipea's **geocodebr**, and, when the dataset also publishes coordinates, measures how far the published point is from the geocoded one. In the first sample, 47% of 10,883 addresses matched the exact house number, and for those matches the geocoded point was a median of 13 m from the coordinates published by the portal itself. The lakehouse is persisted between runs as a GitHub release asset, so the whole project runs at no cost.
