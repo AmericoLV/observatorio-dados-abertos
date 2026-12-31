@@ -224,6 +224,8 @@ O catálogo do Iceberg normalmente é um serviço (como o AWS Glue Data Catalog)
 
 Os esquemas ficam no dicionário `ESQUEMAS` de `lakehouse.py`. Todos os campos aceitam nulo, e cada tabela é criada automaticamente na primeira vez que o `Lakehouse` abre a pasta, inclusive num lakehouse antigo: foi assim que as tabelas de endereços apareceram no lakehouse de produção.
 
+Uma coluna nova em `ESQUEMAS` também entra sozinha numa tabela que já existe (`_acrescentar_colunas()`). É a evolução de esquema do Iceberg: os arquivos antigos não são regravados, e nas linhas antigas a coluna nova vale nulo. A coluna `versao_regras` de `amostras_enderecos` entrou assim. Renomear ou apagar uma coluna não é feito automaticamente; isso exige uma mudança pensada caso a caso.
+
 ### SCD tipo 2, com um exemplo
 
 As tabelas `conjuntos` e `recursos` guardam todas as versões de cada registro, com três colunas de controle: `valido_de`, `valido_ate` e `atual`. Imagine um conjunto "Escolas" que muda de título no dia 31:
@@ -289,9 +291,9 @@ O mapa responde a uma pergunta de qualidade: os endereços que os portais public
 ### O fluxo
 
 1. **Candidatos.** `escolher_candidatos()` aceita um conjunto quando: o arquivo principal estava no ar na última verificação; o esquema dele é CSV ou ZIP com CSV; as colunas têm um logradouro e dá para saber o município e o estado, pelas colunas ou pelo portal; o título não diz que o conjunto foi descontinuado ou desativado.
-2. **Quando refazer.** Primeiro os conjuntos nunca amostrados e os que mudaram de arquivo. Uma amostra bem-sucedida é refeita depois de 30 dias; uma que falhou, depois de 2, porque a falha pode ser um bloqueio passageiro do servidor. No máximo 150 conjuntos por execução.
+2. **Quando refazer.** Primeiro os conjuntos nunca amostrados, os que mudaram de arquivo e os que foram amostrados com regras antigas (a constante `VERSAO_REGRAS` fica gravada em cada amostra). Uma amostra bem-sucedida é refeita depois de 30 dias; uma que falhou, depois de 2, porque a falha pode ser um bloqueio passageiro do servidor. No máximo 150 conjuntos por execução.
 3. **Leitura.** `baixar_inicio()` pede os primeiros 2 MB com `Range`. Num servidor que não aceita `Range`, lê os 2 MB do começo da resposta e fecha a conexão. Num ZIP, `baixar_inicio_zip()` usa o `ArquivoRemoto` para ler o índice e o trecho comprimido. Se a leitura foi cortada, `ler_tabela()` descarta a última linha, que pode estar pela metade.
-4. **Endereços.** `extrair_enderecos()` monta cada endereço só com as colunas de endereço e de coordenadas. O tipo de logradouro ("RUA") é juntado ao nome ("DA BAHIA"); o número é limpo ("59.0" vira "59"); o CEP ganha o zero perdido ("3630900" vira "03630900"); o município e a UF vêm do portal quando o arquivo não tem essas colunas.
+4. **Endereços.** `extrair_enderecos()` monta cada endereço só com as colunas de endereço e de coordenadas. O tipo de logradouro ("RUA") é juntado ao nome ("DA BAHIA"), mas só quando o valor da coluna de tipo é mesmo um tipo: em alguns arquivos da Prefeitura, a coluna `TIPO_LOGRADOURO` guarda "Trecho Logradouro" (`e_tipo_de_via()`). Um tipo escrito depois do nome, como em "JOAO PINHEIRO, AVE", vai para a frente (`tipo_na_frente()`). Textos como "NÃO INFORMADO" contam como vazios; o número é limpo ("59.0" vira "59"); o CEP ganha o zero perdido ("3630900" vira "03630900"); o município e a UF vêm do portal quando o arquivo não tem essas colunas.
 5. **Amostra.** `sortear()` tira os endereços repetidos e sorteia até 150, com uma semente fixa por conjunto: a mesma entrada dá sempre a mesma amostra.
 6. **Geolocalização.** `geolocalizar_com_geocodebr()` monta uma tabela Arrow com todos os endereços do dia e faz uma única chamada a `geocodebr.geocode()`. O geocodebr padroniza os endereços com o enderecobr e procura cada um nas tabelas do CNEFE, do encontro mais preciso para o menos preciso.
 7. **Comparação.** `montar_linhas()` junta o resultado de cada endereço e, quando o arquivo publica coordenadas, calcula a distância até elas (`comparar()`).
@@ -387,7 +389,7 @@ python -m observatorio executar --portais cvm,mg --limite-verificacoes 300
 python -m http.server 8000 --bind 127.0.0.1 --directory site
 ```
 
-Depois, abra `http://127.0.0.1:8000`. No Linux e no macOS, a ativação do ambiente é `source .venv/bin/activate`.
+Depois, abra `http://127.0.0.1:8000`. No Linux e no macOS, a ativação do ambiente é `source .venv/bin/activate`. Se o PowerShell recusar o `Activate.ps1` por causa da política de execução de scripts, pule a ativação e chame o Python do ambiente direto: `.\.venv\Scripts\python.exe -m observatorio executar ...`.
 
 | Opção de `executar` | Para que serve |
 | --- | --- |
@@ -413,7 +415,7 @@ Cuidados:
 
 ## 11. Testes
 
-Os testes ficam em `tests/` e não acessam a internet. `conftest.py` define a `SessaoFalsa`, que imita uma sessão do Requests servindo arquivos da memória, com ou sem suporte a `Range`, e registra cada pedido feito. Assim, um teste consegue conferir, por exemplo, que o observatório pediu só os primeiros 4 KB de um arquivo. Na geolocalização, os testes trocam o geocodebr por uma função falsa (`Opcoes.geolocalizador` e o parâmetro de `montar_linhas()`), porque o geocodebr de verdade precisaria do CNEFE.
+Os testes ficam em `tests/` e não acessam a internet. `conftest.py` define a `SessaoFalsa`, que imita uma sessão do Requests servindo arquivos da memória, com ou sem suporte a `Range`, e registra cada pedido feito. Assim, um teste consegue conferir, por exemplo, que o observatório pediu só os primeiros 4 KB de um arquivo. Na geolocalização, os testes trocam o geocodebr por uma função falsa que devolve resultados prontos, porque o geocodebr de verdade precisaria do CNEFE. A opção `Opcoes.geolocalizador` existe para isso.
 
 | Arquivo | O que cobre |
 | --- | --- |
@@ -452,6 +454,8 @@ Ao mudar uma regra, mude também o teste que a descreve. Um teste novo segue o f
 As regras ficam em poucos lugares: periodicidade, formatos e licenças em `normalizacao.py`; classificação das verificações em `verificacao.py`; prazos, dimensões e índice em `indicadores.py`; colunas e limpeza de endereços em `enderecos.py`. Depois de mudar, atualize o teste correspondente e a página `templates/metodologia.html`, que descreve as regras para o público.
 
 Mudanças nos campos versionados (`CAMPOS_VERSIONADOS_CONJUNTO` e `CAMPOS_VERSIONADOS_RECURSO`) mudam o hash de todos os registros e criam uma versão nova de cada um no dia seguinte. Evite, a menos que seja a intenção.
+
+Ao mudar a leitura dos endereços em `enderecos.py`, aumente `VERSAO_REGRAS`. Sem isso, as amostras antigas só seriam refeitas depois de 30 dias, e o mapa misturaria amostras feitas com regras diferentes.
 
 ### Mudar o visual
 

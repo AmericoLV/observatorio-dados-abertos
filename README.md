@@ -106,6 +106,7 @@ flowchart LR
 - **Custo zero.** O GitHub Actions é gratuito em repositório público e o GitHub Pages hospeda o painel. Não há conta de nuvem nem cartão de crédito envolvidos.
 - **Lakehouse guardado no release.** O lakehouse vai e volta entre as execuções como um arquivo compactado no release `dados`. Ficam as 7 cópias mais recentes, e cada uma é enviada antes de as antigas serem apagadas.
 - **Histórico sem cluster.** O SCD tipo 2 é feito com o PyIceberg, sem Spark: regravar a partição atual de um portal e acrescentar as versões fechadas na mesma transação mantém as duas partes consistentes mesmo se a execução cair no meio.
+- **Evolução de esquema.** Uma coluna nova no código entra sozinha na tabela Iceberg que já existe, sem regravar os dados antigos. Tabelas novas também são criadas no lakehouse de produção na primeira execução depois da mudança.
 - **Leitura parcial de arquivos.** A classe `ArquivoRemoto` baixa só os blocos de 256 KB que o leitor pede. Com ela, o `pyarrow` lê o esquema de um Parquet de 15 MB baixando só o começo e o fim do arquivo, e o `zipfile` lê o cabeçalho de um CSV dentro de um ZIP.
 - **Educação com os servidores.** O observatório se identifica no `User-Agent`, respeita o `robots.txt`, faz no máximo dois pedidos simultâneos por servidor e lê só os trechos de que precisa, em vez de baixar os arquivos inteiros.
 - **Proteção contra coletas ruins.** Se um portal devolver menos da metade dos conjuntos da coleta anterior, a coleta do dia é descartada, para que uma falha da API não pareça uma remoção em massa.
@@ -113,7 +114,7 @@ flowchart LR
 - **Geolocalização sem API.** O geocodebr roda dentro da execução, sobre as tabelas do CNEFE (cerca de 1,1 GB, guardadas no cache do GitHub Actions), sem limite de consultas. Todos os endereços do dia vão numa única chamada, e só os municípios presentes na amostra são carregados na memória.
 - **Coordenadas em UTM.** A Prefeitura de Belo Horizonte publica pontos em UTM (SIRGAS 2000). A conversão para latitude e longitude usa a série de Krüger, com a zona deduzida do ponto achado, e os testes a comparam com o pyproj.
 - **Privacidade.** Das linhas dos arquivos, só as colunas de endereço e de coordenadas são lidas; o resto é descartado antes de qualquer gravação.
-- **Testes sem internet.** Os 105 testes simulam as respostas dos servidores, inclusive os pedidos por trechos, trocam o geocodebr por uma versão falsa e rodam no Linux e no Windows a cada envio.
+- **Testes sem internet.** Os 108 testes simulam as respostas dos servidores, inclusive os pedidos por trechos, trocam o geocodebr por uma versão falsa e rodam no Linux e no Windows a cada envio.
 
 A [metodologia completa](https://americolv.github.io/observatorio-dados-abertos/metodologia.html) explica as regras de cada indicador e os limites da medição.
 

@@ -67,7 +67,7 @@
       <tbody>
         {% for c in mapa.conjuntos %}
         <tr>
-          <th scope="row"><a href="{{ c.url_pagina }}">{{ c.titulo }}</a><span class="sub">{% if c.sem_numero %}Sem número dos imóveis no arquivo. {% endif %}Amostra de {{ c.amostrado_em|data_br }} · <a href="mapa.html?conjunto={{ c.portal }}:{{ c.conjunto_id }}#titulo-mapa">ver no mapa</a></span></th>
+          <th scope="row"><a href="{{ c.url_pagina }}">{{ c.titulo }}</a><span class="sub">{% if c.sem_tipo %}Sem o tipo do logradouro (rua, avenida) no arquivo. {% endif %}{% if c.sem_numero %}Sem número dos imóveis no arquivo. {% endif %}Amostra de {{ c.amostrado_em|data_br }} · <a href="mapa.html?conjunto={{ c.portal }}:{{ c.conjunto_id }}#titulo-mapa">ver no mapa</a></span></th>
           <td>{{ c.portal_nome }}</td>
           <td class="num">{{ c.n_amostra|numero }}</td>
           <td class="num">{{ c.pct_numero|porcentagem }}</td>

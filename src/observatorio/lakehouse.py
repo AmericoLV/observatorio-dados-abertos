@@ -112,7 +112,7 @@ ESQUEMAS: dict[str, Schema] = {
         ("portal", StringType()), ("conjunto_id", StringType()), ("recurso_id", StringType()), ("url", StringType()),
         ("amostrado_em", TimestamptzType()), ("resultado", StringType()), ("detalhe", StringType()),
         ("campos", LISTA), ("n_linhas", IntegerType()), ("n_enderecos", IntegerType()), ("n_amostra", IntegerType()),
-        ("n_com_coordenadas", IntegerType()),
+        ("n_com_coordenadas", IntegerType()), ("versao_regras", IntegerType()),
     ]),
     "enderecos": _esquema([
         ("portal", StringType()), ("conjunto_id", StringType()), ("recurso_id", StringType()),
@@ -179,10 +179,26 @@ class Lakehouse:
         for nome, esquema in ESQUEMAS.items():
             identificador = f"{NAMESPACE}.{nome}"
             try:
-                self.catalogo.load_table(identificador)
+                tabela = self.catalogo.load_table(identificador)
             except NoSuchTableError:
                 self.catalogo.create_table(identificador, schema=esquema, partition_spec=_particao(nome, esquema),
                                            properties=PROPRIEDADES)
+                continue
+            self._acrescentar_colunas(tabela, esquema)
+
+    @staticmethod
+    def _acrescentar_colunas(tabela: Table, esquema: Schema) -> None:
+        """Evolução de esquema: uma coluna nova em ESQUEMAS entra na tabela que já existe.
+
+        Os dados antigos não são regravados: nas linhas gravadas antes da mudança, a coluna nova vale nulo.
+        """
+        existentes = {campo.name for campo in tabela.schema().fields}
+        novas = [campo for campo in esquema.fields if campo.name not in existentes]
+        if novas:
+            with tabela.update_schema() as atualizacao:
+                for campo in novas:
+                    atualizacao.add_column(campo.name, campo.field_type)
+            log.info("%s: colunas novas no esquema: %s", tabela.name()[-1], ", ".join(c.name for c in novas))
 
     # Leitura e escrita ------------------------------------------------------
     def tabela(self, nome: str) -> Table:

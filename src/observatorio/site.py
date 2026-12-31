@@ -42,8 +42,9 @@ CORES_PRECISAO = {
     "municipio": "#b2182b",
 }
 CAMPOS_ENDERECOS = [
-    "portal", "titulo", "conjunto_id", "amostrado_em", "linha", "texto", "municipio", "uf", "lat", "lon", "precisao",
-    "tipo_resultado", "desvio_metros", "endereco_encontrado", "lat_publicada", "lon_publicada", "distancia_m",
+    "portal", "titulo", "conjunto_id", "amostrado_em", "linha", "texto", "logradouro", "numero", "bairro", "cep",
+    "municipio", "uf", "lat", "lon", "precisao", "tipo_resultado", "desvio_metros", "endereco_encontrado",
+    "lat_publicada", "lon_publicada", "distancia_m",
 ]
 
 
