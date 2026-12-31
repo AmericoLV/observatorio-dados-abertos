@@ -31,6 +31,7 @@ def test_classificar_excecao():
     assert classificar_excecao(requests.exceptions.SSLError("certificado"))[0] == "inconclusivo"
     assert classificar_excecao(requests.exceptions.ConnectionError("Connection reset"))[0] == "inconclusivo"
     assert classificar_excecao(requests.exceptions.MissingSchema("sem esquema"))[0] == "quebrado"
+    assert classificar_excecao(requests.exceptions.TooManyRedirects("laço"))[0] == "inconclusivo"
 
 
 def test_verificar_csv_no_ar_le_colunas_e_data_do_servidor(sessao_falsa):

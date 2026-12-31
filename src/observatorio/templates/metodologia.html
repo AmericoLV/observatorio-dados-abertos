@@ -49,9 +49,9 @@
   <p>O arquivo principal respondeu com sucesso à última verificação. As respostas são classificadas assim:</p>
   <ul>
     <li><strong>No ar:</strong> o servidor entregou o arquivo (respostas 2xx e 3xx).</li>
-    <li><strong>Fora do ar:</strong> arquivo não encontrado (404 ou 410), endereço inexistente, endereço inválido, ou uma página HTML no lugar de um arquivo de dados.</li>
+    <li><strong>Fora do ar:</strong> arquivo não encontrado (404 ou 410), servidor inexistente, endereço inválido, conjunto sem nenhum arquivo com endereço, ou uma página HTML no lugar de um arquivo de dados.</li>
     <li><strong>Erro no servidor:</strong> respostas 5xx. Também conta como fora do ar.</li>
-    <li><strong>Inconclusivo:</strong> acesso negado (401, 403), limite de acessos (429), tempo esgotado ou certificado HTTPS que não pôde ser validado. Esses casos não entram no percentual, porque podem ser bloqueios ao próprio observatório, que roda em servidores fora do Brasil.</li>
+    <li><strong>Inconclusivo:</strong> acesso negado (401, 403), limite de acessos (429), tempo esgotado, redirecionamentos em excesso ou certificado HTTPS que não pôde ser validado. Esses casos não entram no percentual, porque podem ser bloqueios ao próprio observatório, que roda em servidores fora do Brasil.</li>
   </ul>
   <p>O observatório se identifica no cabeçalho <code>User-Agent</code>, respeita o <code>robots.txt</code>, faz no máximo dois pedidos simultâneos por servidor e usa <code>HEAD</code> ou pedidos de trechos, sem baixar arquivos inteiros.</p>
 

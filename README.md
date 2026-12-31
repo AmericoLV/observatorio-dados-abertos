@@ -21,6 +21,16 @@ Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o hist�
 
 ![Painel do observatório](docs/painel.png)
 
+## Primeira coleta (30/12/2026)
+
+- **Tamanho:** 5.679 conjuntos e 62.483 arquivos nos 7 portais; 5.520 arquivos verificados em 30 minutos.
+- **Ranking:** a CVM ficou em primeiro, com índice 99, seguida do ONS (93) e da ANEEL (90). O portal do Governo de São Paulo ficou em último, com 36.
+- **Banco Central:** o valor mais recente de 1.306 séries trimestrais do SGS é de 2023, embora elas continuem no catálogo como trimestrais.
+- **São Paulo:** 99 dos 468 conjuntos estão com o arquivo principal fora do ar; 82 deles não têm nenhum arquivo com endereço.
+- **Belo Horizonte:** a Prefeitura informa a periodicidade de atualização em 1 dos 615 conjuntos.
+
+Os números mudam a cada coleta; os do dia estão no [painel](https://americolv.github.io/observatorio-dados-abertos/).
+
 ## Portais monitorados
 
 | Portal | Órgão | Esfera |

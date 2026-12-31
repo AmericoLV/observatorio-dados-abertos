@@ -119,7 +119,8 @@ def classificar_excecao(erro: Exception) -> tuple[str, str]:
                          requests.exceptions.InvalidSchema)):
         return "quebrado", "endereço inválido"
     if isinstance(erro, requests.exceptions.TooManyRedirects):
-        return "quebrado", "redirecionamentos em excesso"
+        # Pode ser um site que exige cookies ou JavaScript, e não um link quebrado.
+        return "inconclusivo", "redirecionamentos em excesso"
     if isinstance(erro, requests.exceptions.SSLError):
         return "inconclusivo", "certificado HTTPS não validado"
     if isinstance(erro, requests.exceptions.Timeout):
@@ -251,7 +252,7 @@ def verificar(alvo: Alvo, sessao: requests.Session, robots: Robots | None = None
                              detalhe=detalhe)
     if not alvo.url or not alvo.url.lower().startswith(("http://", "https://")):
         return Resultado(alvo.portal, alvo.conjunto_id, alvo.recurso_id, alvo.url, agora, "-", "quebrado",
-                         detalhe="o recurso não tem um endereço válido")
+                         detalhe="o conjunto não tem nenhum arquivo com endereço válido")
     if robots is not None and not robots.permite(alvo.url):
         return Resultado(alvo.portal, alvo.conjunto_id, alvo.recurso_id, alvo.url, agora, "-", "nao_verificado",
                          detalhe="o robots.txt do servidor não permite o acesso")
