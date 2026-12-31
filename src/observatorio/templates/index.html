@@ -107,6 +107,7 @@
 
 <section aria-labelledby="titulo-eventos">
   <h2 id="titulo-eventos">Mudanças dos últimos 30 dias</h2>
+  <p class="secao-lide">Para receber cada mudança num leitor de feeds, assine o <a href="feed.xml">feed RSS</a>. Cada portal também tem o seu, na página dele.</p>
   {% if eventos %}
   <div class="rolagem">
     <table class="tabela">
@@ -117,7 +118,7 @@
           <td>{{ e.data|data_br }}</td>
           <td>{{ e.portal_nome }}</td>
           <td><span class="selo selo-{{ e.tipo }}">{{ TIPOS_DE_EVENTO[e.tipo] }}</span></td>
-          <td>{% if e.url_pagina %}<a href="{{ e.url_pagina }}">{{ e.titulo or "Não informado" }}</a>{% else %}{{ e.titulo or "Não informado" }}{% endif %}</td>
+          <td>{% if e.pagina or e.url_pagina %}<a href="{{ e.pagina or e.url_pagina }}">{{ e.titulo or "Não informado" }}</a>{% else %}{{ e.titulo or "Não informado" }}{% endif %}</td>
           <td>{{ e.detalhe or "" }}</td>
         </tr>
         {% endfor %}

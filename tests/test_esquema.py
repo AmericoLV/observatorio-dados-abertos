@@ -1,3 +1,4 @@
+import gzip
 import io
 import random
 import zipfile
@@ -6,8 +7,32 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from observatorio.esquema import colunas_csv, ler_esquema, tipo_de_esquema
+from observatorio.esquema import abrir_amostra, colunas_csv, ler_esquema, mudanca_de_colunas, tipo_de_esquema
 from observatorio.rede import ArquivoRemoto, SemLeituraParcial
+
+
+def test_mudanca_de_colunas():
+    # O arquivo principal passou de Parquet para CSV com as mesmas colunas: não é uma mudança.
+    assert mudanca_de_colunas("parquet", ["data:date32[day]", "valor:double"], "csv", ["data", "valor"]) is None
+    assert mudanca_de_colunas("parquet", ["data:date32[day]"], "csv", ["data", "valor"]) == "entraram valor"
+    assert mudanca_de_colunas("csv", ["a", "b"], "csv", ["a", "c"]) == "entraram c; saíram b"
+    assert mudanca_de_colunas("parquet", ["v:int64"], "parquet", ["v:double"]) == "entraram v:double; saíram v:int64"
+    assert mudanca_de_colunas("csv", ["a", "b"], "csv", ["b", "a"]) == "a ordem ou o tipo das colunas mudou"
+    # Antes, os bytes de um .gz foram lidos como se fossem texto: ler as colunas de verdade não é uma mudança.
+    assert mudanca_de_colunas("csv", ["\x1f\x8b\x08\x00\ufffd"], "csv", ["ano", "valor"]) is None
+
+
+def test_csv_comprimido_com_gzip():
+    conteudo = "ano;municipio;valor\n" + "".join(f"2026;Belo Horizonte;{i}\n" for i in range(5000))
+    comprimido = gzip.compress(conteudo.encode("utf-8"))
+    assert ler_esquema(io.BytesIO(comprimido), "csv").colunas == ["ano", "municipio", "valor"]
+    # Um trecho cortado do arquivo comprimido também serve: o zlib entrega o começo.
+    assert abrir_amostra(comprimido[:1000]).startswith(b"ano;municipio;valor\n2026;")
+
+
+def test_arquivo_binario_nao_vira_colunas():
+    with pytest.raises(ValueError):
+        ler_esquema(io.BytesIO(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), "csv")
 
 
 def test_colunas_csv_com_ponto_e_virgula_bom_e_aspas():

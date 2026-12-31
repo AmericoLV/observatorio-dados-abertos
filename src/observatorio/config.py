@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 URL_PROJETO = "https://github.com/AmericoLV/observatorio-dados-abertos"
 URL_PAINEL = "https://americolv.github.io/observatorio-dados-abertos/"
-USER_AGENT = f"ObservatorioDadosAbertos/0.2 (+{URL_PROJETO})"
+USER_AGENT = f"ObservatorioDadosAbertos/0.3 (+{URL_PROJETO})"
 FUSO = ZoneInfo("America/Sao_Paulo")
 
 

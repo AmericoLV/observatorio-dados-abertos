@@ -174,8 +174,10 @@ main { padding: 2rem 0 3rem; }
 .popup p { margin: 0.35rem 0 0; }
 .popup .sub { margin-top: 0.1rem; }
 .popup-titulo { font-weight: 700; }
-.tabela-mapa tbody th { min-width: 17rem; }
-.tabela-mapa thead th { white-space: normal; min-width: 6.5rem; }
+.tabela-mapa tbody th { min-width: 15rem; }
+/* Os títulos das colunas numéricas quebram em linhas: em uma linha só, a tabela passava da largura da página. */
+.tabela-mapa thead th, .tabela-mapa thead th.num { white-space: normal; min-width: 5.5rem; }
+.tabela-mapa td.num .sub { white-space: normal; }
 
 @media (prefers-color-scheme: dark) {
   .mapa .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.88); }
@@ -183,6 +185,19 @@ main { padding: 2rem 0 3rem; }
   .mapa .leaflet-bar a, .mapa .leaflet-control-attribution { background: var(--cartao); color: var(--texto); border-color: var(--borda); }
   .mapa .leaflet-control-attribution a { color: var(--acento); }
 }
+
+/* Página de cada conjunto */
+.dimensoes dt { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
+.dimensoes dd { line-height: 1.5; }
+.colunas { line-height: 2; }
+.colunas code { white-space: nowrap; }
+.quebra { overflow-wrap: anywhere; }
+.mudancas { margin: 0; padding-left: 1.1rem; }
+.mudancas li { margin: 0.15rem 0; overflow-wrap: anywhere; }
+.consulta { margin-top: 2.2rem; background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 0.9rem 1.1rem; }
+.consulta summary { cursor: pointer; font-weight: 600; }
+pre { overflow-x: auto; background: var(--trilho); padding: 0.8rem 1rem; border-radius: 8px; font-size: 0.85rem; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: inherit; }
 
 .rodape { border-top: 1px solid var(--borda); background: var(--cartao); color: var(--suave); font-size: 0.88rem; }
 .rodape-linha { padding: 1.2rem 0; }

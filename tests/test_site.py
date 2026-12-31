@@ -1,11 +1,23 @@
 import datetime as dt
 import json
+import xml.etree.ElementTree as ET
 
-from observatorio.config import Portal
+from observatorio.config import URL_PAINEL, Portal
 from observatorio.indicadores import agregar, avaliar_conjunto
-from observatorio.site import data_br, gerar, linha_do_tempo, numero, porcentagem
+from observatorio.site import (
+    caminho_conjunto,
+    data_br,
+    data_hora,
+    gerar,
+    linha_do_tempo,
+    montar_versoes,
+    numero,
+    porcentagem,
+    tamanho,
+)
 
 HOJE = dt.date(2026, 12, 31)
+ONTEM = dt.date(2026, 12, 30)
 
 
 def test_formatacao_em_portugues():
@@ -14,6 +26,27 @@ def test_formatacao_em_portugues():
     assert porcentagem(None) == "Sem dados"
     assert data_br(dt.date(2026, 12, 31)) == "31/12/2026"
     assert data_br(None) == "Não informado"
+    assert tamanho(1536) == "1,5 KB" and tamanho(3 * 1024 ** 2) == "3,0 MB" and tamanho(10) == "10 bytes"
+    assert data_hora(dt.datetime(2026, 12, 31, 10, 5, tzinfo=dt.UTC)) == "31/12/2026 07:05"
+
+
+def test_caminho_da_pagina_de_cada_conjunto():
+    assert caminho_conjunto("pbh", "6cec580c-a3f2-404a") == "conjunto/pbh/6cec580c-a3f2-404a.html"
+    estranho = caminho_conjunto("pbh", "../../etc/passwd")  # um id que não serve como nome de arquivo
+    assert estranho.startswith("conjunto/pbh/") and ".." not in estranho and estranho.endswith(".html")
+
+
+def test_versoes_mostram_o_que_mudou():
+    versoes = montar_versoes([
+        {"valido_de": HOJE, "valido_ate": None, "atual": True, "hash_atributos": "b" * 40, "titulo": "Escolas 2026",
+         "n_recursos": 3, "formatos": ["CSV", "JSON"]},
+        {"valido_de": ONTEM, "valido_ate": HOJE, "atual": False, "hash_atributos": "a" * 40, "titulo": "Escolas",
+         "n_recursos": 2, "formatos": ["CSV"]},
+    ])
+    assert [v["atual"] for v in versoes] == [True, False]  # a mais nova primeiro
+    assert versoes[1]["primeira"] and versoes[0]["hash"] == "b" * 10
+    assert {(m["campo"], m["antes"], m["depois"]) for m in versoes[0]["mudancas"]} == {
+        ("Título", "Escolas", "Escolas 2026"), ("Número de arquivos", "2", "3"), ("Formatos", "CSV", "CSV, JSON")}
 
 
 def test_linha_do_tempo():
@@ -99,3 +132,75 @@ def test_gerar_painel_com_mapa(tmp_path):
     assert dados["precisoes"][0] == "numero" and dados["conjuntos"][0][3] == "Escolas <municipais>"
     assert dados["pontos"] == mapa["pontos"]
     assert "2026-12-31T10:00:00+00:00" in (site / "dados" / "enderecos.csv").read_text(encoding="utf-8-sig")
+
+
+def test_paginas_dos_conjuntos_e_feeds(tmp_path):
+    portais = [Portal("p", "Portal P", "Órgão P", "Municipal", "https://p.gov.br")]
+    url = "https://p.gov.br/escolas.csv"
+    conjunto = {"portal": "p", "conjunto_id": "c1", "titulo": "Escolas <municipais>", "organizacao": "Educação",
+                "url_pagina": "https://p.gov.br/dataset/escolas", "periodicidade": "mensal", "periodicidade_dias": 31,
+                "data_arquivos": dt.datetime(2026, 12, 20, tzinfo=dt.UTC), "licenca": "cc-by", "licenca_aberta": True,
+                "formato_aberto": True, "tem_descricao": True, "n_recursos": 2, "formatos": ["CSV"]}
+    verificado = dt.datetime(2026, 12, 31, 10, tzinfo=dt.UTC)
+    avaliados = [avaliar_conjunto(conjunto, {"nome": "Escolas 2026", "formato": "CSV", "url": url},
+                                  {"resultado": "ok", "verificado_em": verificado, "url": url, "status_http": 206},
+                                  HOJE)]
+    por_portal, por_org = agregar(avaliados)
+    versao = {"portal": "p", "conjunto_id": "c1", "organizacao": "Educação", "n_recursos": 2, "formatos": ["CSV"]}
+    recurso = {"portal": "p", "conjunto_id": "c1", "nome": "Escolas 2026", "formato": "CSV", "url": url,
+               "criado_em": None, "modificado_em": dt.datetime(2026, 12, 20, tzinfo=dt.UTC)}
+    historicos = {
+        ("p", "c1"): {
+            "versoes": [{**versao, "titulo": "Escolas", "valido_de": ONTEM, "valido_ate": HOJE, "atual": False,
+                         "hash_atributos": "1" * 40},
+                        {**versao, "titulo": "Escolas <municipais>", "valido_de": HOJE, "valido_ate": None,
+                         "atual": True, "hash_atributos": "2" * 40}],
+            "recursos": [{**recurso, "recurso_id": "r1", "valido_de": ONTEM, "valido_ate": HOJE, "atual": False},
+                         {**recurso, "recurso_id": "r1", "valido_de": HOJE, "valido_ate": None, "atual": True},
+                         {**recurso, "recurso_id": "r2", "nome": "Dicionário", "url": "https://p.gov.br/d.pdf",
+                          "formato": "PDF", "valido_de": ONTEM, "valido_ate": HOJE, "atual": False}],
+            "verificacoes": [{"url": url, "verificado_em": verificado, "resultado": "ok", "status_http": 206,
+                              "tempo_ms": 420, "tamanho_bytes": 2 * 1024 ** 2, "modificado_http": verificado,
+                              "detalhe": None}],
+            "esquemas": [{"verificado_em": verificado - dt.timedelta(days=1), "tipo": "csv", "membro": None,
+                          "colunas": ["ID", "NOME"], "n_colunas": 2},
+                         {"verificado_em": verificado, "tipo": "csv", "membro": None,
+                          "colunas": ["ID", "NOME", "LOGRADOURO"], "n_colunas": 3}],
+            "eventos": [{"data": HOJE, "registrado_em": verificado, "tipo": "colunas_mudaram",
+                         "detalhe": "entraram LOGRADOURO"}],
+        },
+        # Um conjunto que saiu do portal: só tem a versão fechada.
+        ("p", "c9"): {"versoes": [{**versao, "conjunto_id": "c9", "titulo": "Antigo", "valido_de": ONTEM,
+                                   "valido_ate": HOJE, "atual": False, "hash_atributos": "9" * 40,
+                                   "url_pagina": "https://p.gov.br/dataset/antigo"}],
+                      "recursos": [], "verificacoes": [], "esquemas": [], "eventos": []},
+    }
+    eventos = [{"data": HOJE, "registrado_em": verificado, "portal": "p", "conjunto_id": "c1",
+                "titulo": "Escolas <municipais>", "tipo": "colunas_mudaram", "detalhe": "entraram LOGRADOURO"},
+               {"data": HOJE, "registrado_em": verificado, "portal": "p", "conjunto_id": "c9", "titulo": "Antigo",
+                "tipo": "conjunto_removido", "detalhe": None}]
+    gerar(tmp_path / "site", portais, avaliados, por_portal, por_org, [], eventos, {"portais": {}},
+          dt.datetime(2026, 12, 31, 10, 5, tzinfo=dt.UTC), historicos=historicos)
+
+    site = tmp_path / "site"
+    pagina = (site / "conjunto" / "p" / "c1.html").read_text(encoding="utf-8")
+    assert "Escolas &lt;municipais&gt;" in pagina and 'href="../../assets/estilo.css"' in pagina
+    assert "Título:</strong> Escolas → Escolas &lt;municipais&gt;" in pagina  # a mudança entre as versões
+    assert "Versão atual" in pagina and "2,0 MB" in pagina and "31/12/2026 07:00" in pagina
+    assert "entraram LOGRADOURO" in pagina and "https://p.gov.br/dataset/escolas" in pagina
+    assert "1 removido" in pagina and 'aria-current="page">Conjuntos' in pagina
+    removido = (site / "conjunto" / "p" / "c9.html").read_text(encoding="utf-8")
+    assert "saiu do portal em 31/12/2026" in removido and "Antigo" in removido
+    assert 'href="conjunto/p/c1.html"' in (site / "index.html").read_text(encoding="utf-8")
+    dados = json.loads((site / "dados" / "conjuntos.json").read_text(encoding="utf-8"))
+    assert dados["linhas"][0][dados["campos"].index("pagina")] == "conjunto/p/c1.html"
+
+    canal = ET.parse(site / "feed.xml").getroot().find("channel")
+    itens = canal.findall("item")
+    assert canal.findtext("language") == "pt-BR" and len(itens) == 2
+    assert itens[0].findtext("link").startswith(URL_PAINEL + "conjunto/p/")
+    assert {i.findtext("title") for i in itens} == {"Colunas mudaram: Escolas <municipais> (Portal P)",
+                                                    "Conjunto removido: Antigo (Portal P)"}
+    assert itens[0].findtext("pubDate") == "Thu, 31 Dec 2026 10:00:00 GMT"
+    assert itens[0].find("guid").get("isPermaLink") == "false"
+    assert len(ET.parse(site / "feed-p.xml").getroot().find("channel").findall("item")) == 2

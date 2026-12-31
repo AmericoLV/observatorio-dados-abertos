@@ -54,7 +54,7 @@
     caixa.className = "popup";
     const titulo = document.createElement("a");
     titulo.className = "popup-titulo";
-    titulo.href = conjunto.url_pagina;
+    titulo.href = conjunto.pagina || conjunto.url_pagina;
     titulo.rel = "noopener";
     titulo.textContent = conjunto.titulo;
     caixa.appendChild(titulo);

@@ -9,23 +9,25 @@
   <meta property="og:description" content="A saúde de {{ portais|length }} portais públicos brasileiros de dados abertos, conferida todo dia.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="{{ URL_PAINEL }}">
-  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="{{ raiz }}assets/favicon.svg" type="image/svg+xml">
+  <link rel="alternate" type="application/rss+xml" title="Mudanças nos portais (RSS)" href="{{ raiz }}feed.xml">
   {% block cabeca %}{% endblock %}
-  <link rel="stylesheet" href="assets/estilo.css">
+  <link rel="stylesheet" href="{{ raiz }}assets/estilo.css">
 </head>
 <body>
+  {% set atual = secao or pagina %}
   <a class="pular" href="#principal">Pular para o conteúdo</a>
   <header class="topo">
     <div class="conteudo topo-linha">
-      <a class="marca" href="index.html">
+      <a class="marca" href="{{ raiz }}index.html">
         <svg class="marca-simbolo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M9 17.5l4.5 4.5L23.5 11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Observatório dos Dados Abertos</span>
       </a>
       <nav aria-label="Seções">
-        <a href="index.html"{% if pagina == "index.html" %} aria-current="page"{% endif %}>Visão geral</a>
-        <a href="conjuntos.html"{% if pagina == "conjuntos.html" %} aria-current="page"{% endif %}>Conjuntos</a>
-        <a href="mapa.html"{% if pagina == "mapa.html" %} aria-current="page"{% endif %}>Mapa</a>
-        <a href="metodologia.html"{% if pagina == "metodologia.html" %} aria-current="page"{% endif %}>Metodologia</a>
+        <a href="{{ raiz }}index.html"{% if atual == "index.html" %} aria-current="page"{% endif %}>Visão geral</a>
+        <a href="{{ raiz }}conjuntos.html"{% if atual == "conjuntos.html" %} aria-current="page"{% endif %}>Conjuntos</a>
+        <a href="{{ raiz }}mapa.html"{% if atual == "mapa.html" %} aria-current="page"{% endif %}>Mapa</a>
+        <a href="{{ raiz }}metodologia.html"{% if atual == "metodologia.html" %} aria-current="page"{% endif %}>Metodologia</a>
         <a href="{{ URL_PROJETO }}">Código</a>
       </nav>
     </div>
@@ -36,7 +38,7 @@
   <footer class="rodape">
     <div class="conteudo rodape-linha">
       <p>Última coleta em {{ atualizado_em }} (horário de Brasília). Os dados vêm das APIs públicas de cada portal e continuam sob as licenças deles.</p>
-      <p>Código aberto sob a licença MIT · <a href="{{ URL_PROJETO }}">github.com/AmericoLV/observatorio-dados-abertos</a> · versão {{ versao }}</p>
+      <p>Código aberto sob a licença MIT · <a href="{{ URL_PROJETO }}">github.com/AmericoLV/observatorio-dados-abertos</a> · <a href="{{ raiz }}feed.xml">Feed RSS das mudanças</a> · versão {{ versao }}</p>
     </div>
   </footer>
 </body>

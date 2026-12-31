@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block titulo %}{{ conjunto.titulo }}{% endblock %}
+{% macro sim_nao(valor) -%}
+{% if valor is none %}<span class="selo">Sem dados</span>{% elif valor %}<span class="selo selo-ok">Sim</span>{% else %}<span class="selo selo-quebrado">Não</span>{% endif %}
+{%- endmacro %}
+{% block conteudo %}
+<nav class="trilha" aria-label="Você está em"><a href="{{ raiz }}index.html">Visão geral</a> <span aria-hidden="true">›</span> {% if portal_no_painel %}<a href="{{ raiz }}portal-{{ portal.id }}.html">{{ portal.nome }}</a>{% else %}{{ portal.nome }}{% endif %} <span aria-hidden="true">›</span> <a href="{{ raiz }}conjuntos.html?portal={{ portal.id }}">Conjuntos</a></nav>
+<section class="abertura">
+  <p class="sobretitulo">{{ portal.nome }}{% if conjunto.organizacao and conjunto.organizacao != "Não informado" %} · {{ conjunto.organizacao }}{% endif %}</p>
+  <h1>{{ conjunto.titulo }}</h1>
+  <p class="lide">{% if conjunto.url_pagina %}<a href="{{ conjunto.url_pagina }}">Ver o conjunto no portal {{ portal.nome }}</a>. {% endif %}O histórico desta página vem do lakehouse do observatório, que guarda cada versão dos metadados e cada verificação do arquivo principal.</p>
+</section>
+
+{% if removido_em %}
+<div class="aviso" role="status"><strong>Este conjunto saiu do portal em {{ removido_em|data_br }}.</strong> A página mostra o que o observatório guardou dele até essa data.</div>
+{% endif %}
+
+{% if a %}
+<section aria-labelledby="titulo-situacao">
+  <h2 id="titulo-situacao">Situação na coleta de {{ data_coleta|data_br }}</h2>
+  <dl class="definicoes dimensoes">
+    <div>
+      <dt>Atualizado {{ sim_nao(a.atualizado) }}</dt>
+      <dd>
+        Última atualização em {{ a.data_atualizacao|data_br }}{% if a.dias_sem_atualizacao == 0 %}, hoje{% elif a.dias_sem_atualizacao is not none %}, há {{ a.dias_sem_atualizacao|dias }}{% endif %}{% if a.fonte_data %} ({{ FONTES[a.fonte_data] }}){% endif %}.
+        Periodicidade: {{ a.periodicidade_rotulo|lower }}{% if a.periodicidade_texto and a.periodicidade_texto|lower != a.periodicidade_rotulo|lower %} (o portal diz “{{ a.periodicidade_texto }}”){% endif %}.
+        {% if a.prazo_dias %}Fica atrasado depois de {{ a.prazo_dias|dias }} sem atualização.{% else %}Sem periodicidade regular, conta como atualizado se mudou nos últimos 12 meses.{% endif %}
+      </dd>
+    </div>
+    <div>
+      <dt>No ar {{ sim_nao(a.no_ar) }}</dt>
+      <dd>
+        {{ RESULTADOS[a.resultado] }}{% if a.verificado_em %} na verificação de {{ a.verificado_em|data_br }}{% endif %}{% if a.detalhe %}: {{ a.detalhe }}{% endif %}.
+        {% if a.resultado == "inconclusivo" %}Verificações inconclusivas ficam fora do percentual de arquivos no ar.{% endif %}
+      </dd>
+    </div>
+    <div>
+      <dt>Aberto {{ sim_nao(a.aberto) }}</dt>
+      <dd>
+        Licença {{ a.licenca }}{% if a.licenca_aberta %}, aberta{% else %}, que não está entre as licenças abertas{% endif %}.
+        Formatos: {{ a.formatos|join(", ") if a.formatos else "não informados" }}.
+        <span aria-label="{{ a.estrelas }} de 3 estrelas">{{ "★" * a.estrelas }}{{ "☆" * (3 - a.estrelas) }}</span>
+      </dd>
+    </div>
+    <div>
+      <dt>Documentado {{ sim_nao(a.documentado) }}</dt>
+      <dd>
+        {% if a.tem_descricao %}Tem descrição{% else %}Não tem descrição com pelo menos 40 caracteres{% endif %}
+        e {% if a.declara_periodicidade %}declara a periodicidade{% else %}não declara a periodicidade{% endif %}.
+      </dd>
+    </div>
+  </dl>
+</section>
+
+<section aria-labelledby="titulo-principal">
+  <h2 id="titulo-principal">Arquivo principal</h2>
+  {% if a.url_principal %}
+  <p>{{ a.recurso_principal or "Arquivo sem nome" }} · {{ a.formato_principal }} · <a class="quebra" href="{{ a.url_principal }}">{{ a.url_principal }}</a></p>
+  {% else %}
+  <p class="vazio">O conjunto não tem nenhum arquivo com endereço.</p>
+  {% endif %}
+  {% if esquemas %}
+  {% set e = esquemas[0] %}
+  <p class="secao-lide">{{ e.n_colunas|numero }} {{ "coluna lida" if e.n_colunas == 1 else "colunas lidas" }} em {{ e.verificado_em|data_br }}{% if e.membro %}, do arquivo {{ e.membro }} dentro do ZIP{% endif %}:</p>
+  <p class="colunas">{% for coluna in e.colunas %}<code>{{ coluna }}</code> {% endfor %}{% if e.mais %}e mais {{ e.mais|numero }}{% endif %}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section aria-labelledby="titulo-verificacoes">
+  <h2 id="titulo-verificacoes">Verificações do arquivo principal</h2>
+  {% if verificacoes %}
+  <p class="secao-lide">{% if n_verificacoes > verificacoes|length %}As {{ verificacoes|length }} mais recentes de {{ n_verificacoes|numero }}{% else %}{{ n_verificacoes|numero }} {{ "verificação" if n_verificacoes == 1 else "verificações" }}{% endif %} nos últimos 60 dias, guardadas na tabela <code>verificacoes</code>.</p>
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Quando</th><th scope="col">Resultado</th><th scope="col" class="num">HTTP</th><th scope="col" class="num">Tempo</th><th scope="col" class="num">Tamanho</th><th scope="col">Data no servidor</th><th scope="col">Detalhe</th></tr></thead>
+      <tbody>
+        {% for v in verificacoes %}
+        <tr>
+          <td>{{ v.verificado_em|data_hora }}{% if a and a.url_principal and v.url != a.url_principal %}<span class="sub">arquivo anterior</span>{% endif %}</td>
+          <td><span class="selo selo-{{ v.resultado }}">{{ RESULTADOS.get(v.resultado, v.resultado) }}</span></td>
+          <td class="num">{{ v.status_http or "" }}</td>
+          <td class="num">{{ v.tempo_ms|duracao if v.tempo_ms is not none else "" }}</td>
+          <td class="num">{{ v.tamanho_bytes|tamanho if v.tamanho_bytes is not none else "" }}</td>
+          <td>{{ v.modificado_http|data_br if v.modificado_http else "" }}</td>
+          <td>{{ v.detalhe or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vazio">O arquivo principal ainda não foi verificado nos últimos 60 dias.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="titulo-versoes">
+  <h2 id="titulo-versoes">Versões do conjunto</h2>
+  <p class="secao-lide">Cada linha é uma versão dos metadados guardada na tabela <code>conjuntos</code> do lakehouse, no formato SCD tipo 2. Uma versão nova começa quando muda um destes campos: {{ campos_versionados|join(", ") }}. O hash resume esses campos e muda junto com eles.</p>
+  {% if versoes %}
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Válida de</th><th scope="col">Até</th><th scope="col">O que mudou</th></tr></thead>
+      <tbody>
+        {% for v in versoes %}
+        <tr>
+          <td>{{ v.valido_de|data_br }}<span class="sub">hash <code>{{ v.hash }}</code></span></td>
+          <td>{% if v.atual %}<span class="selo selo-ok">Versão atual</span>{% else %}{{ v.valido_ate|data_br }}{% endif %}</td>
+          <td>{% if v.primeira %}Primeira versão registrada pelo observatório.{% elif v.mudancas %}<ul class="mudancas">{% for m in v.mudancas %}<li><strong>{{ m.campo }}:</strong> {{ m.antes }} → {{ m.depois }}</li>{% endfor %}</ul>{% else %}Os campos guardados não mudaram de valor.{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vazio">Nenhuma versão guardada.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="titulo-arquivos">
+  <h2 id="titulo-arquivos">Arquivos do conjunto</h2>
+  {% if arquivos.total %}
+  <p class="secao-lide">{{ arquivos.total|numero }} {{ "arquivo" if arquivos.total == 1 else "arquivos" }} no portal{% if arquivos.removidos %} e {{ arquivos.removidos|numero }} {{ "removido" if arquivos.removidos == 1 else "removidos" }} desde o início do acompanhamento{% endif %}. A tabela <code>recursos</code> guarda as versões de cada um.{% if arquivos.total > arquivos.lista|length %} A lista mostra o arquivo principal e os mais recentes.{% endif %}</p>
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Arquivo</th><th scope="col">Formato</th><th scope="col">Atualizado no portal</th><th scope="col">Versão atual desde</th><th scope="col" class="num">Versões</th></tr></thead>
+      <tbody>
+        {% for r in arquivos.lista %}
+        <tr>
+          <td>{% if r.url %}<a href="{{ r.url }}">{{ r.nome or "Arquivo sem nome" }}</a>{% else %}{{ r.nome or "Arquivo sem nome" }}{% endif %}{% if r.principal %} <span class="selo selo-ok">principal</span>{% endif %}</td>
+          <td>{{ r.formato }}</td>
+          <td>{{ (r.modificado_em or r.criado_em)|data_br }}</td>
+          <td>{{ r.valido_de|data_br }}</td>
+          <td class="num">{{ r.n_versoes|numero }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif arquivos.removidos %}
+  <p class="vazio">Os {{ arquivos.removidos|numero }} arquivos do conjunto saíram do portal.</p>
+  {% else %}
+  <p class="vazio">O conjunto não tem arquivos registrados.</p>
+  {% endif %}
+</section>
+
+{% if esquemas|length > 1 %}
+<section aria-labelledby="titulo-colunas">
+  <h2 id="titulo-colunas">Colunas ao longo do tempo</h2>
+  <p class="secao-lide">A tabela <code>esquemas</code> guarda as colunas do arquivo principal sempre que elas mudam.</p>
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Lidas em</th><th scope="col" class="num">Colunas</th><th scope="col">O que mudou</th></tr></thead>
+      <tbody>
+        {% for e in esquemas %}
+        <tr>
+          <td>{{ e.verificado_em|data_br }}</td>
+          <td class="num">{{ e.n_colunas|numero }}</td>
+          <td>{{ e.mudanca or "Primeira leitura das colunas." }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% elif esquemas %}
+<p class="nota">As colunas do arquivo principal não mudaram desde a primeira leitura, em {{ esquemas[0].verificado_em|data_br }}.</p>
+{% endif %}
+
+<section aria-labelledby="titulo-eventos-conjunto">
+  <h2 id="titulo-eventos-conjunto">Mudanças registradas</h2>
+  {% if eventos_conjunto %}
+  <div class="rolagem">
+    <table class="tabela">
+      <thead><tr><th scope="col">Data</th><th scope="col">O que aconteceu</th><th scope="col">Detalhe</th></tr></thead>
+      <tbody>
+        {% for e in eventos_conjunto %}
+        <tr>
+          <td>{{ e.data|data_br }}</td>
+          <td><span class="selo selo-{{ e.tipo }}">{{ TIPOS_DE_EVENTO.get(e.tipo, e.tipo) }}</span></td>
+          <td>{{ e.detalhe or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vazio">Nenhuma mudança registrada desde o início do acompanhamento.</p>
+  {% endif %}
+</section>
+
+{% if amostra %}
+<section aria-labelledby="titulo-enderecos-conjunto">
+  <h2 id="titulo-enderecos-conjunto">Endereços</h2>
+  <p>Na amostra de {{ amostra.amostrado_em|data_br }}, {{ amostra.n_amostra|numero }} endereços deste conjunto foram procurados no CNEFE: {{ amostra.pct_numero|porcentagem }} foram achados no número exato, {{ amostra.pct_rua|porcentagem }} ao menos na rua e {{ amostra.pct_nao_localizado|porcentagem }} só no município ou não foram achados.{% if amostra.n_comparados %} Nos {{ amostra.n_comparados|numero }} endereços achados no número exato, o ponto ficou a {{ amostra.mediana_distancia|metros }} da coordenada publicada, na mediana.{% endif %}</p>
+  <p><a class="botao" href="{{ raiz }}mapa.html?conjunto={{ conjunto.portal }}:{{ conjunto.conjunto_id }}#titulo-mapa">Ver os endereços no mapa</a></p>
+</section>
+{% endif %}
+
+<details class="consulta">
+  <summary>Como consultar este histórico no lakehouse</summary>
+  <p>Com uma cópia do lakehouse (veja <a href="{{ URL_PROJETO }}#como-consultar-os-dados">como consultar os dados</a>), estas linhas de Python leem o mesmo histórico desta página:</p>
+  <pre><code>from pyiceberg.expressions import And, EqualTo
+from observatorio.lakehouse import Lakehouse
+
+lakehouse = Lakehouse("dados/lakehouse")
+filtro = And(EqualTo("portal", "{{ conjunto.portal }}"), EqualTo("conjunto_id", "{{ conjunto.conjunto_id }}"))
+versoes = lakehouse.ler("conjuntos", filtro).to_pylist()          # versões (SCD tipo 2)
+arquivos = lakehouse.ler("recursos", filtro).to_pylist()          # versões dos arquivos
+verificacoes = lakehouse.ler("verificacoes", filtro).to_pylist()  # verificações</code></pre>
+</details>
+{% endblock %}
