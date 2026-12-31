@@ -15,6 +15,7 @@ on:
         default: "25"
 
 permissions:
+  actions: write
   contents: write
   pages: write
   id-token: write
@@ -89,6 +90,12 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: site
+
+      # O GitHub pausa os agendamentos de repositórios sem commits há 60 dias. Este workflow não faz
+      # commits (o lakehouse vai para o release), então ele se reativa pela API a cada execução.
+      - name: Manter o agendamento ativo
+        continue-on-error: true
+        run: gh workflow enable observatorio.yml --repo "$GITHUB_REPOSITORY"
 
   publicar:
     name: Publicar o painel
