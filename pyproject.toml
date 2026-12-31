@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "observatorio-dados-abertos"
-version = "0.1.0"
+version = "0.2.0"
 description = "Confere todo dia a saúde de portais brasileiros de dados abertos e publica os resultados num painel."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ dependencies = [
   "duckdb>=1.3",
   "requests>=2.32",
   "jinja2>=3.1",
+  "geocodebr==0.2.0",
 ]
 
 [project.optional-dependencies]

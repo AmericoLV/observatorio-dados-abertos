@@ -24,6 +24,12 @@ def main(argumentos: list[str] | None = None) -> int:
     rodar.add_argument("--tempo-maximo", type=float, default=25,
                        help="minutos dedicados às verificações (padrão: 25)")
     rodar.add_argument("--sem-verificacoes", action="store_true", help="só coleta os metadados")
+    rodar.add_argument("--sem-enderecos", action="store_true",
+                       help="não faz as amostras de endereços nem procura os endereços no CNEFE")
+    rodar.add_argument("--limite-enderecos", type=int, default=150,
+                       help="máximo de conjuntos com amostra de endereços nesta execução (padrão: 150)")
+    rodar.add_argument("--tempo-maximo-enderecos", type=float, default=8,
+                       help="minutos dedicados à leitura das amostras de endereços (padrão: 8)")
     rodar.add_argument("-v", "--detalhado", action="store_true", help="mostra mais mensagens")
     painel = sub.add_parser("painel", help="gera o painel de novo a partir do lakehouse, sem coletar nada")
     painel.add_argument("--lakehouse", type=Path, default=Path("dados/lakehouse"))
@@ -49,6 +55,9 @@ def main(argumentos: list[str] | None = None) -> int:
         limite_verificacoes=args.limite_verificacoes,
         verificar=not args.sem_verificacoes,
         tempo_maximo_verificacoes=args.tempo_maximo * 60,
+        amostrar_enderecos=not args.sem_enderecos,
+        limite_enderecos=args.limite_enderecos,
+        tempo_maximo_enderecos=args.tempo_maximo_enderecos * 60,
     )
     resumo = executar(opcoes)
     print(json.dumps(resumo, ensure_ascii=False, indent=2, default=str))

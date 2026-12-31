@@ -108,6 +108,21 @@ ESQUEMAS: dict[str, Schema] = {
         ("n_verificados_7d", IntegerType()), ("n_fora_do_ar", IntegerType()), ("n_atrasados", IntegerType()),
         ("n_inconclusivos", IntegerType()),
     ]),
+    "amostras_enderecos": _esquema([
+        ("portal", StringType()), ("conjunto_id", StringType()), ("recurso_id", StringType()), ("url", StringType()),
+        ("amostrado_em", TimestamptzType()), ("resultado", StringType()), ("detalhe", StringType()),
+        ("campos", LISTA), ("n_linhas", IntegerType()), ("n_enderecos", IntegerType()), ("n_amostra", IntegerType()),
+        ("n_com_coordenadas", IntegerType()),
+    ]),
+    "enderecos": _esquema([
+        ("portal", StringType()), ("conjunto_id", StringType()), ("recurso_id", StringType()),
+        ("amostrado_em", TimestamptzType()), ("linha", IntegerType()), ("texto", StringType()),
+        ("logradouro", StringType()), ("numero", StringType()), ("bairro", StringType()), ("cep", StringType()),
+        ("municipio", StringType()), ("uf", StringType()), ("lat", DoubleType()), ("lon", DoubleType()),
+        ("precisao", StringType()), ("tipo_resultado", StringType()), ("desvio_metros", DoubleType()),
+        ("endereco_encontrado", StringType()), ("lat_publicada", DoubleType()), ("lon_publicada", DoubleType()),
+        ("distancia_m", DoubleType()),
+    ]),
 }
 
 CHAVES_SCD = {"conjuntos": ["portal", "conjunto_id"], "recursos": ["portal", "conjunto_id", "recurso_id"]}
@@ -122,7 +137,8 @@ def _particao(nome: str, esquema: Schema) -> PartitionSpec:
     if nome in CHAVES_SCD:
         return PartitionSpec(campo("atual", IdentityTransform(), "atual", 1000),
                              campo("portal", IdentityTransform(), "portal", 1001))
-    por_mes = {"bruto_conjuntos": "coletado_em", "verificacoes": "verificado_em", "eventos": "data"}
+    por_mes = {"bruto_conjuntos": "coletado_em", "verificacoes": "verificado_em", "eventos": "data",
+               "amostras_enderecos": "amostrado_em", "enderecos": "amostrado_em"}
     if nome in por_mes:
         return PartitionSpec(campo(por_mes[nome], MonthTransform(), f"{por_mes[nome]}_mes", 1000))
     return UNPARTITIONED_PARTITION_SPEC

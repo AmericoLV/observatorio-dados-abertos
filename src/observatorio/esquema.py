@@ -58,6 +58,11 @@ def parece_html(amostra: bytes) -> bool:
     return inicio.startswith((b"<!doctype html", b"<html", b"<?xml version=\"1.0\"?>\n<!doctype html"))
 
 
+def escolher_delimitador(linha: str) -> str:
+    """O delimitador mais frequente na linha de cabeçalho de um CSV."""
+    return max(_DELIMITADORES, key=linha.count)
+
+
 def colunas_csv(amostra: bytes) -> list[str]:
     """Colunas da primeira linha não vazia de um CSV, com o delimitador mais frequente."""
     texto = decodificar(amostra)
@@ -65,7 +70,7 @@ def colunas_csv(amostra: bytes) -> list[str]:
     if not linhas:
         return []
     primeira = linhas[0]
-    delimitador = max(_DELIMITADORES, key=primeira.count)
+    delimitador = escolher_delimitador(primeira)
     if primeira.count(delimitador) == 0:
         return [primeira.strip().strip('"').strip()]
     colunas = next(csv.reader([primeira], delimiter=delimitador))
