@@ -2,14 +2,19 @@ import datetime as dt
 import json
 import xml.etree.ElementTree as ET
 
+import pytest
+
 from observatorio.config import URL_PAINEL, Portal
 from observatorio.indicadores import agregar, avaliar_conjunto
 from observatorio.site import (
     caminho_conjunto,
     data_br,
     data_hora,
+    escrever_feed,
+    evento_falso,
     gerar,
     linha_do_tempo,
+    montar_esquemas,
     montar_versoes,
     numero,
     porcentagem,
@@ -18,6 +23,7 @@ from observatorio.site import (
 
 HOJE = dt.date(2026, 12, 31)
 ONTEM = dt.date(2026, 12, 30)
+HOJE_UTC = dt.datetime(2026, 12, 31, 10, 5, tzinfo=dt.UTC)
 
 
 def test_formatacao_em_portugues():
@@ -34,6 +40,37 @@ def test_caminho_da_pagina_de_cada_conjunto():
     assert caminho_conjunto("pbh", "6cec580c-a3f2-404a") == "conjunto/pbh/6cec580c-a3f2-404a.html"
     estranho = caminho_conjunto("pbh", "../../etc/passwd")  # um id que não serve como nome de arquivo
     assert estranho.startswith("conjunto/pbh/") and ".." not in estranho and estranho.endswith(".html")
+
+
+@pytest.mark.parametrize("detalhe, falso", [
+    ("entraram \x1f\x8b\x08\x00\ufffd; saíram \x03k", True),  # bytes de um .gz lidos como texto
+    ("entraram data, valor; saíram data:string, valor:double", True),  # só passou de Parquet para CSV
+    ("entraram valor:double; saíram valor:int64", False),  # o tipo mudou de verdade, num Parquet
+    ("entraram LOGRADOURO; saíram ENDERECO", False),
+    ("a ordem ou o tipo das colunas mudou", False),
+])
+def test_eventos_de_colunas_registrados_por_engano(detalhe, falso):
+    assert evento_falso({"tipo": "colunas_mudaram", "detalhe": detalhe}) is falso
+    assert evento_falso({"tipo": "arquivo_fora_do_ar", "detalhe": detalhe}) is False
+
+
+def test_feed_sem_caracteres_proibidos_no_xml(tmp_path):
+    evento = {"data": HOJE, "registrado_em": dt.datetime(2026, 12, 31, 10, tzinfo=dt.UTC), "portal": "p",
+              "portal_nome": "Portal P", "conjunto_id": "c1", "titulo": "Escolas\x0b municipais",
+              "tipo": "conjunto_novo", "detalhe": None, "url_pagina": "https://p.gov.br/dataset/c1",
+              "pagina": "conjunto/p/c1.html"}
+    escrever_feed(tmp_path / "feed.xml", "Mudanças", "Teste", URL_PAINEL, [evento], HOJE_UTC)
+    item = ET.parse(tmp_path / "feed.xml").getroot().find("channel/item")  # um caractere de controle quebraria aqui
+    assert item.findtext("title") == "Conjunto novo: Escolas municipais (Portal P)"
+
+
+def test_colunas_ilegiveis_ficam_fora_da_pagina():
+    momento = dt.datetime(2026, 12, 30, 10, tzinfo=dt.UTC)
+    esquemas = montar_esquemas([
+        {"verificado_em": momento, "tipo": "csv", "colunas": ["\x1f\x8b\x08\x00\ufffd"], "n_colunas": 1},
+        {"verificado_em": momento + dt.timedelta(days=1), "tipo": "csv", "colunas": ["ano", "valor"], "n_colunas": 2},
+    ])
+    assert [e["colunas"] for e in esquemas] == [["ano", "valor"]] and esquemas[0]["mudanca"] is None
 
 
 def test_versoes_mostram_o_que_mudou():

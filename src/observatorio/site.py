@@ -22,7 +22,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from . import __version__
 from .config import FUSO, URL_PAINEL, URL_PROJETO, Portal
 from .enderecos import PRECISOES
-from .esquema import mudanca_de_colunas, nomes_das_colunas
+from .esquema import legivel, mudanca_de_colunas, nomes_das_colunas
 from .indicadores import FONTES, RESULTADOS, SITUACOES
 from .normalizacao import CAMPOS_VERSIONADOS_CONJUNTO
 
@@ -71,6 +71,39 @@ COLUNAS_NA_PAGINA = 60
 MAXIMO_ITENS_FEED = 200
 ATOM = "http://www.w3.org/2005/Atom"
 _ID_SEGURO = re.compile(r"[A-Za-z0-9_-]{1,100}")
+# Caracteres que o XML 1.0 não aceita nem escapados: um só deles, num título vindo de um portal, invalida o feed.
+_INVALIDOS_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff\ud800-\udfff]")
+_PARTES_DO_DETALHE = re.compile(r"(entraram|saíram) ([^;]*)")
+
+
+def texto_xml(texto: str | None) -> str | None:
+    """O texto sem os caracteres que o XML 1.0 proíbe."""
+    return None if texto is None else _INVALIDOS_XML.sub("", texto)
+
+
+def evento_falso(evento: dict) -> bool:
+    """Evento de colunas registrado por engano antes da versão 0.3.0, que fica fora do painel e dos feeds.
+
+    Um CSV comprimido com gzip era lido como texto, e as "colunas" eram bytes sem sentido. E um arquivo que só passou
+    de Parquet para CSV parecia ter trocado todas as colunas, porque a leitura do Parquet traz o tipo de cada uma
+    ("valor:double") e a do CSV não. As leituras novas não registram mais esses eventos.
+    """
+    if evento.get("tipo") != "colunas_mudaram":
+        return False
+    detalhe = evento.get("detalhe") or ""
+    if not legivel([detalhe]):
+        return True
+    partes = dict(_PARTES_DO_DETALHE.findall(detalhe))
+
+    def lista(texto: str) -> list[str]:
+        return [nome.strip() for nome in texto.removesuffix(" e outras").split(",") if nome.strip()]
+
+    entraram, sairam = lista(partes.get("entraram", "")), lista(partes.get("saíram", ""))
+    if not entraram or not sairam:
+        return False
+    mesmos_nomes = {n.split(":")[0] for n in entraram} == {n.split(":")[0] for n in sairam}
+    so_um_lado_com_tipo = all(":" in n for n in entraram) != all(":" in n for n in sairam)
+    return mesmos_nomes and so_um_lado_com_tipo
 
 
 def caminho_conjunto(portal: str, conjunto_id: str) -> str:
@@ -314,7 +347,8 @@ def montar_esquemas(esquemas: list[dict]) -> list[dict]:
     """As colunas do arquivo principal a cada mudança, da leitura mais nova para a mais antiga."""
     linhas = []
     anterior = None
-    for esquema in sorted(esquemas, key=lambda e: e["verificado_em"]):
+    # Leituras ilegíveis (um arquivo comprimido lido como texto, antes da versão 0.3.0) ficam de fora.
+    for esquema in sorted((e for e in esquemas if legivel(e.get("colunas") or [])), key=lambda e: e["verificado_em"]):
         colunas = esquema.get("colunas") or []
         mudanca = None
         if anterior is not None:
@@ -377,24 +411,26 @@ def escrever_feed(caminho: Path, titulo: str, descricao: str, link: str, eventos
     ET.register_namespace("atom", ATOM)
     rss = ET.Element("rss", {"version": "2.0"})
     canal = ET.SubElement(rss, "channel")
+    def campo(pai: ET.Element, tag: str, texto: str, atributos: dict | None = None) -> None:
+        ET.SubElement(pai, tag, atributos or {}).text = texto_xml(texto)
+
     for tag, texto in (("title", titulo), ("link", link), ("description", descricao), ("language", "pt-BR"),
                        ("lastBuildDate", format_datetime(agora.astimezone(dt.UTC), usegmt=True)),
                        ("generator", f"Observatório dos Dados Abertos {__version__}")):
-        ET.SubElement(canal, tag).text = texto
+        campo(canal, tag, texto)
     ET.SubElement(canal, f"{{{ATOM}}}link", {"href": URL_PAINEL + caminho.name, "rel": "self",
                                              "type": "application/rss+xml"})
     for evento in eventos[:MAXIMO_ITENS_FEED]:
         momento = _momento(evento)
         item = ET.SubElement(canal, "item")
-        titulo_item = f"{TIPOS_DE_EVENTO.get(evento['tipo'], evento['tipo'])}: " \
-                      f"{evento.get('titulo') or 'conjunto sem título'} ({evento['portal_nome']})"
-        ET.SubElement(item, "title").text = titulo_item
-        ET.SubElement(item, "link").text = URL_PAINEL + (evento.get("pagina") or f"portal-{evento['portal']}.html")
-        ET.SubElement(item, "description").text = descrever_evento(evento)
-        ET.SubElement(item, "category").text = evento["portal_nome"]
-        ET.SubElement(item, "guid", {"isPermaLink": "false"}).text = (
-            f"observatorio:{evento['portal']}:{evento['conjunto_id']}:{evento['tipo']}:{momento.isoformat()}")
-        ET.SubElement(item, "pubDate").text = format_datetime(momento, usegmt=True)
+        campo(item, "title", f"{TIPOS_DE_EVENTO.get(evento['tipo'], evento['tipo'])}: "
+                             f"{evento.get('titulo') or 'conjunto sem título'} ({evento['portal_nome']})")
+        campo(item, "link", URL_PAINEL + (evento.get("pagina") or f"portal-{evento['portal']}.html"))
+        campo(item, "description", descrever_evento(evento))
+        campo(item, "category", evento["portal_nome"])
+        campo(item, "guid", f"observatorio:{evento['portal']}:{evento['conjunto_id']}:{evento['tipo']}:"
+                            f"{momento.isoformat()}", {"isPermaLink": "false"})
+        campo(item, "pubDate", format_datetime(momento, usegmt=True))
     ET.indent(rss, space="  ")
     ET.ElementTree(rss).write(caminho, encoding="utf-8", xml_declaration=True)
 
@@ -439,7 +475,9 @@ def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal:
         shutil.rmtree(pasta)
     (pasta / "assets").mkdir(parents=True)
     ambiente = _ambiente()
-    historicos = historicos or {}
+    eventos = [e for e in eventos if not evento_falso(e)]
+    historicos = {chave: {**h, "eventos": [e for e in h.get("eventos", []) if not evento_falso(e)]}
+                  for chave, h in (historicos or {}).items()}
     por_chave = {(a["portal"], a["conjunto_id"]): a for a in avaliados}
     for chave, avaliado in por_chave.items():
         avaliado["pagina"] = caminho_conjunto(*chave)
