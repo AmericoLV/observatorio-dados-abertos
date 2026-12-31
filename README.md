@@ -25,7 +25,7 @@ Cada conjunto também tem uma página com o histórico guardado no lakehouse: as
 
 Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o histórico fica num lakehouse em Apache Iceberg guardado nos releases do repositório e o painel é um site estático no GitHub Pages. O [manual do desenvolvedor](docs/manual-do-desenvolvedor.md) explica o funcionamento por dentro.
 
-![Painel do observatório](docs/painel.png)
+[![Ranking dos 13 portais no painel](docs/painel.png)](https://americolv.github.io/observatorio-dados-abertos/)
 
 ## Primeira coleta (30/12/2026)
 
@@ -50,6 +50,15 @@ Primeira amostra (31/12/2026):
 - **Comparação com as coordenadas publicadas:** 35 conjuntos também publicam coordenadas. Nos 2.190 endereços achados no número exato, o ponto do CNEFE ficou a 13 m da coordenada publicada, na mediana, e 97% ficaram a menos de 100 m.
 - **Belo Horizonte:** a Prefeitura tem 91 dos 101 conjuntos, com 49% dos endereços no número exato e 93% ao menos na rua. No cadastro de atividades econômicas, são 89% no número exato.
 - **Endereços por extenso:** no cadastro de bens tombados de Minas Gerais, o endereço é um texto livre, às vezes com o nome do prédio no lugar da rua, e 47% dos endereços só foram achados no município.
+
+Com os seis portais novos, na noite de 31/12/2026, o mapa passou a ter 133 conjuntos de 10 portais e 14.409 endereços, de Recife a Porto Alegre e dos locais de votação do TSE em várias regiões:
+
+[![Mapa dos endereços de todos os portais](docs/mapa-brasil.png)](https://americolv.github.io/observatorio-dados-abertos/mapa.html)
+
+- **Precisão:** 41% dos endereços foram achados no número exato e 82% ao menos na rua. A queda em relação à primeira amostra vem dos portais novos, que publicam endereços com menos padrão que a Prefeitura de Belo Horizonte.
+- **Recife:** 17 conjuntos e 1.534 endereços, 30% no número exato. Onde a Prefeitura também publica coordenadas, o ponto achado ficou a 22 m dela, na mediana.
+- **Locais de votação do TSE:** 43% só foram achados no município. Em Palmas, os endereços seguem o sistema de quadras e alamedas (como "208 Sul, Alameda 13, lote 08"), e nenhum dos 29 locais de votação da amostra foi achado além do município.
+- **Ainda crescendo:** 704 arquivos dos portais novos ficaram para as próximas execuções, porque a verificação tem um limite de 25 minutos por dia. Os conjuntos desses arquivos entram no mapa nos próximos dias.
 
 ## Portais monitorados
 

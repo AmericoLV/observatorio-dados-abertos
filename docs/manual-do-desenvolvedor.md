@@ -379,13 +379,13 @@ Os arquivos do TSE trazem o endereço do local de votação numa coluna só, por
 
 ## 8. O painel
 
-A visão geral, com o ranking dos portais:
+O ranking dos portais, na visão geral:
 
-![Visão geral do painel](painel.png)
+![Ranking dos portais](painel.png)
 
-O mapa dos endereços:
+O mapa dos endereços, com todos os portais:
 
-![Mapa dos endereços](mapa.png)
+![Mapa dos endereços](mapa-brasil.png)
 
 A página de um conjunto, com a situação do dia, as verificações e as versões guardadas no lakehouse:
 
