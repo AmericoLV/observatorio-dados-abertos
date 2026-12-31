@@ -12,6 +12,9 @@ dist/
 dados/
 site/
 
+# PDF do manual, gerado no computador a partir de docs/manual-do-desenvolvedor.md
+docs/*.pdf
+
 # Sistema
 .DS_Store
 Thumbs.db
