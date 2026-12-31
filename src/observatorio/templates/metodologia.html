@@ -64,6 +64,24 @@
   <h3>Índice</h3>
   <p>Média simples das quatro dimensões, de 0 a 100. Quando ainda não há verificação de arquivos, o índice usa as outras três.</p>
 
+  <h2 id="enderecos">Endereços e mapa</h2>
+  <p>O <a href="mapa.html">mapa</a> mostra se os endereços publicados nos conjuntos podem ser localizados. Ele é uma análise à parte e não entra no índice dos portais.</p>
+  <ol>
+    <li><strong>Quais conjuntos.</strong> Entram os conjuntos cujo arquivo principal é um CSV, ou um ZIP com CSV, estava no ar na última verificação e tem uma coluna de logradouro ou de endereço. As colunas são reconhecidas pelo nome, como <code>LOGRADOURO</code>, <code>NUMERO_IMOVEL</code>, <code>BAIRRO</code>, <code>CEP</code>, <code>MUNICIPIO</code> e <code>UF</code>. Quando o arquivo não tem município ou UF, valem os do portal: a Prefeitura de Belo Horizonte só publica endereços de BH, e os governos estaduais, do próprio estado. Conjuntos que o título marca como descontinuados ou desativados ficam de fora.</li>
+    <li><strong>Amostra.</strong> O observatório lê os primeiros 2 MB do arquivo, tira os endereços repetidos e sorteia até 150. A amostra representa o começo do arquivo, e não necessariamente o arquivo inteiro. Só as colunas de endereço e de coordenadas são lidas; o resto de cada linha é descartado.</li>
+    <li><strong>Endereço por extenso.</strong> Quando o número vem junto com a rua ("Rua da Bahia, 1148" ou "Praça da Liberdade, s/n - Funcionários"), o número e o bairro são separados por regras de texto.</li>
+    <li><strong>Geolocalização.</strong> Cada endereço é procurado no <a href="https://www.ibge.gov.br/estatisticas/sociais/populacao/38734-cadastro-nacional-de-enderecos-para-fins-estatisticos.html">CNEFE</a>, o Cadastro Nacional de Endereços para Fins Estatísticos do IBGE, com o pacote <a href="https://github.com/ipea/geocodebr">geocodebr</a>, do Ipea, que padroniza os endereços e roda sem limite de consultas. O resultado tem uma precisão: número exato, número aproximado, só a rua, só o CEP, só o bairro ou só o município.</li>
+    <li><strong>Comparação com as coordenadas publicadas.</strong> Quando o arquivo também tem latitude e longitude, ou uma geometria de ponto em graus ou em UTM (SIRGAS 2000), o observatório mede a distância em linha reta entre o ponto publicado e o ponto achado pelo endereço. A zona UTM é a do ponto achado. Coordenadas vazias, zeradas ou fora do Brasil não entram na comparação.</li>
+    <li><strong>Frequência.</strong> A amostra de um conjunto é refeita quando o arquivo principal muda de endereço e, de qualquer forma, a cada 30 dias. Uma leitura que falhou é tentada de novo depois de 2 dias.</li>
+  </ol>
+  <p>Limites desta análise:</p>
+  <ul>
+    <li>O CNEFE é do Censo de 2022. Ruas abertas ou renomeadas depois disso podem não ser achadas.</li>
+    <li>Um conjunto sem coluna de número só pode ser achado até a rua.</li>
+    <li>Quando uma rua com o mesmo nome existe em mais de um bairro do município e o endereço não traz o bairro ou o CEP, o geocodebr escolhe o caso mais provável, que pode estar errado.</li>
+    <li>A coordenada publicada também pode estar errada. Uma distância grande mostra que o endereço e a coordenada não combinam, sem dizer qual dos dois está certo.</li>
+  </ul>
+
   <h2>Limitações</h2>
   <ul>
     <li>A periodicidade é a que o portal declara. Um conjunto que nunca declarou periodicidade não pode estar "atrasado", só "parado há mais de 12 meses".</li>
@@ -75,6 +93,6 @@
   </ul>
 
   <h2>Dados abertos do próprio observatório</h2>
-  <p>A tabela de conjuntos está em <a href="dados/conjuntos.csv">CSV</a>, <a href="dados/conjuntos.parquet">Parquet</a> e <a href="dados/conjuntos.json">JSON</a>. O histórico diário dos indicadores está em <a href="dados/historico.json">historico.json</a>, e o lakehouse completo, em Apache Iceberg, fica nos <a href="{{ URL_PROJETO }}/releases/tag/dados">releases do repositório</a>.</p>
+  <p>A tabela de conjuntos está em <a href="dados/conjuntos.csv">CSV</a>, <a href="dados/conjuntos.parquet">Parquet</a> e <a href="dados/conjuntos.json">JSON</a>, e os endereços da amostra, em <a href="dados/enderecos.csv">CSV</a> e <a href="dados/enderecos.parquet">Parquet</a>. O histórico diário dos indicadores está em <a href="dados/historico.json">historico.json</a>, e o lakehouse completo, em Apache Iceberg, fica nos <a href="{{ URL_PROJETO }}/releases/tag/dados">releases do repositório</a>.</p>
 </article>
 {% endblock %}

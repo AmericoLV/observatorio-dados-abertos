@@ -17,6 +17,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 
 from . import __version__
 from .config import FUSO, URL_PAINEL, URL_PROJETO, Portal
+from .enderecos import PRECISOES
 from .indicadores import FONTES, RESULTADOS, SITUACOES
 
 TIPOS_DE_EVENTO = {
@@ -30,6 +31,19 @@ CAMPOS_PUBLICOS = [
     "portal", "titulo", "url_pagina", "organizacao", "periodicidade_rotulo", "data_atualizacao", "fonte_data",
     "dias_sem_atualizacao", "situacao", "resultado", "estrelas", "formato_principal", "url_principal", "detalhe",
     "verificado_em", "licenca", "documentado",
+]
+# Cores dos pontos do mapa, do verde (número exato) ao vermelho (só o município).
+CORES_PRECISAO = {
+    "numero": "#1b7837",
+    "numero_aproximado": "#5aae61",
+    "logradouro": "#2166ac",
+    "cep": "#8073ac",
+    "localidade": "#e08214",
+    "municipio": "#b2182b",
+}
+CAMPOS_ENDERECOS = [
+    "portal", "titulo", "conjunto_id", "amostrado_em", "linha", "texto", "municipio", "uf", "lat", "lon", "precisao",
+    "tipo_resultado", "desvio_metros", "endereco_encontrado", "lat_publicada", "lon_publicada", "distancia_m",
 ]
 
 
@@ -70,13 +84,23 @@ def nivel(indice) -> str:
     return "alto" if indice >= 75 else ("medio" if indice >= 50 else "baixo")
 
 
+def metros(valor) -> str:
+    """Distância em metros ou, a partir de 1 km, em quilômetros com uma casa decimal."""
+    if valor is None:
+        return "Sem dados"
+    if valor < 1000:
+        return f"{int(round(valor))} m"
+    return f"{valor / 1000:.1f} km".replace(".", ",")
+
+
 def _ambiente() -> Environment:
     ambiente = Environment(loader=PackageLoader("observatorio", "templates"),
                            autoescape=select_autoescape(["html"]), trim_blocks=True, lstrip_blocks=True)
-    ambiente.filters.update(numero=numero, porcentagem=porcentagem, data_br=data_br, nivel=nivel, dias=dias)
+    ambiente.filters.update(numero=numero, porcentagem=porcentagem, data_br=data_br, nivel=nivel, dias=dias,
+                            metros=metros)
     ambiente.globals.update(SITUACOES=SITUACOES, RESULTADOS=RESULTADOS, FONTES=FONTES,
                             TIPOS_DE_EVENTO=TIPOS_DE_EVENTO, URL_PROJETO=URL_PROJETO, URL_PAINEL=URL_PAINEL,
-                            versao=__version__)
+                            PRECISOES=PRECISOES, CORES_PRECISAO=CORES_PRECISAO, versao=__version__)
     return ambiente
 
 
@@ -159,9 +183,36 @@ def _escrever_dados(pasta: Path, avaliados: list[dict], portais_painel: list[dic
                                                 encoding="utf-8")
 
 
+def _escrever_mapa(pasta: Path, mapa: dict) -> None:
+    """Os pontos do mapa (JSON compacto) e os endereços da amostra em CSV e Parquet."""
+    pasta.mkdir(parents=True, exist_ok=True)
+    campos_conjunto = ["portal", "portal_nome", "conjunto_id", "titulo", "url_pagina"]
+    compacto = {
+        "precisoes": list(PRECISOES),
+        "conjuntos": [[c[campo] for campo in campos_conjunto] for c in mapa["conjuntos"]],
+        "campos_conjunto": campos_conjunto,
+        "pontos": mapa["pontos"],
+    }
+    (pasta / "enderecos.json").write_text(json.dumps(compacto, ensure_ascii=False, separators=(",", ":")),
+                                          encoding="utf-8")
+    linhas = [{campo: linha.get(campo) for campo in CAMPOS_ENDERECOS} for linha in mapa["linhas"]]
+    esquema = pa.schema([(campo, pa.float64() if campo in ("lat", "lon", "desvio_metros", "lat_publicada",
+                                                            "lon_publicada", "distancia_m")
+                          else pa.int32() if campo == "linha"
+                          else pa.timestamp("us", tz="UTC") if campo == "amostrado_em" else pa.string())
+                         for campo in CAMPOS_ENDERECOS])
+    pq.write_table(pa.Table.from_pylist(linhas, schema=esquema), pasta / "enderecos.parquet", compression="zstd")
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";")
+    escritor.writerow(CAMPOS_ENDERECOS)
+    escritor.writerows([linha[campo].isoformat() if isinstance(linha[campo], dt.datetime) else linha[campo]
+                        for campo in CAMPOS_ENDERECOS] for linha in linhas)
+    (pasta / "enderecos.csv").write_text(saida.getvalue(), encoding="utf-8-sig")
+
+
 def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal: list[dict],
           por_organizacao: list[dict], historico: list[dict], eventos: list[dict], resumo: dict,
-          agora: dt.datetime) -> None:
+          agora: dt.datetime, mapa: dict | None = None) -> None:
     pasta = Path(pasta)
     if pasta.exists():
         shutil.rmtree(pasta)
@@ -219,8 +270,11 @@ def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal:
         html = ambiente.get_template(modelo).render(**contexto, **extra, pagina=nome)
         (pasta / nome).write_text(html, encoding="utf-8")
 
+    mapa = mapa or {"totais": {"n_conjuntos": 0, "n_amostra": 0}, "conjuntos": [], "pontos": [], "linhas": []}
     escrever("index.html", "index.html")
     escrever("conjuntos.html", "conjuntos.html")
+    escrever("mapa.html", "mapa.html", mapa=mapa,
+             portais_mapa=sorted({(c["portal"], c["portal_nome"]) for c in mapa["conjuntos"]}, key=lambda p: p[1]))
     escrever("metodologia.html", "metodologia.html")
     for portal in portais_painel:
         deste = [a for a in avaliados if a["portal"] == portal["id"]]
@@ -245,3 +299,4 @@ def gerar(pasta: Path, portais: list[Portal], avaliados: list[dict], por_portal:
             (pasta / "assets" / arquivo.name).write_bytes(arquivo.read_bytes())
     (pasta / ".nojekyll").write_text("", encoding="utf-8")
     _escrever_dados(pasta / "dados", avaliados, portais_painel, historico, eventos_painel, resumo)
+    _escrever_mapa(pasta / "dados", mapa)

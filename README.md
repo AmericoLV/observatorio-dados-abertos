@@ -17,7 +17,9 @@ Para cada um dos cerca de 5.700 conjuntos de dados, o observatório responde a q
 | **Abertos** | A licença é aberta e há um arquivo em formato aberto, como CSV, JSON ou Parquet? |
 | **Documentados** | A página tem descrição e informa de quanto em quanto tempo os dados mudam? |
 
-Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o histórico fica num lakehouse em Apache Iceberg guardado nos releases do repositório e o painel é um site estático no GitHub Pages.
+O [mapa](https://americolv.github.io/observatorio-dados-abertos/mapa.html) mostra se os endereços publicados nos conjuntos podem ser localizados: o observatório sorteia endereços de cada conjunto e procura cada um no CNEFE, o cadastro de endereços do IBGE.
+
+Tudo roda de graça: a coleta é um workflow agendado do GitHub Actions, o histórico fica num lakehouse em Apache Iceberg guardado nos releases do repositório e o painel é um site estático no GitHub Pages. O [manual do desenvolvedor](docs/manual-do-desenvolvedor.md) explica o funcionamento por dentro.
 
 ![Painel do observatório](docs/painel.png)
 
@@ -56,16 +58,18 @@ flowchart LR
     subgraph Actions["GitHub Actions, todo dia às 7h"]
         COL["Coleta e normalização<br/>Python"]
         VER["Verificação dos arquivos<br/>HEAD e leitura por trechos"]
+        END["Amostra de endereços<br/>geocodebr + CNEFE (IBGE)"]
         IND["Indicadores<br/>DuckDB"]
-        PAI["Painel estático<br/>Jinja2"]
+        PAI["Painel e mapa<br/>Jinja2 + Leaflet"]
     end
     subgraph Lake["Lakehouse Apache Iceberg<br/>PyIceberg + catálogo SQLite"]
         B["Bronze: bruto_conjuntos"]
-        P["Prata: conjuntos e recursos (SCD 2),<br/>verificacoes, esquemas, eventos"]
+        P["Prata: conjuntos e recursos (SCD 2), verificacoes,<br/>esquemas, eventos, amostras_enderecos, enderecos"]
         O["Ouro: indicadores_diarios"]
     end
     API --> COL --> B --> P
     ARQ --> VER --> P
+    ARQ --> END --> P
     P --> IND --> O --> PAI
     PAI --> GP["GitHub Pages"]
     Lake <-->|"restaura e guarda<br/>a cada execução"| REL["Release 'dados'"]
@@ -78,9 +82,10 @@ flowchart LR
 3. **Histórico (SCD tipo 2).** As tabelas `conjuntos` e `recursos` guardam todas as versões, com `valido_de`, `valido_ate` e `atual`. Tudo acontece numa única transação Iceberg: a partição `atual=true` do portal é regravada e as versões fechadas são acrescentadas na partição `atual=false`.
 4. **Verificação dos arquivos.** Cada conjunto tem um arquivo principal, o mais recente, de preferência em formato de dados. Ele é conferido todo dia nos conjuntos diários e pelo menos uma vez por semana nos demais. Nas séries temporais do Banco Central (SGS), o observatório pede à API só o último valor, que também mostra a data do dado mais novo.
 5. **Colunas.** Em CSV, Parquet e ZIP, o observatório lê só o trecho do arquivo onde ficam as colunas, com pedidos HTTP `Range`: o começo do CSV, o rodapé do Parquet ou o índice do ZIP e o começo do CSV dentro dele. Quando as colunas mudam de um arquivo para o outro, isso vira um evento.
-6. **Indicadores (ouro).** O DuckDB calcula os indicadores de cada conjunto, organização e portal. O resumo do dia vai para `indicadores_diarios`.
-7. **Manutenção.** Snapshots com mais de 30 dias expiram, e os arquivos que nenhum snapshot usa são apagados, para o lakehouse não crescer sem controle.
-8. **Painel.** O site é gerado com Jinja2 e não depende de nenhum serviço externo. A tabela de conjuntos também é publicada em CSV, Parquet e JSON.
+6. **Endereços.** Nos conjuntos com colunas de endereço, o observatório lê os primeiros 2 MB do arquivo principal, sorteia até 150 endereços e procura todos no CNEFE com o [geocodebr](https://github.com/ipea/geocodebr), do Ipea. Quando o arquivo também publica coordenadas, mede a distância entre o ponto publicado e o achado. A amostra de cada conjunto é refeita quando o arquivo muda e a cada 30 dias.
+7. **Indicadores (ouro).** O DuckDB calcula os indicadores de cada conjunto, organização e portal. O resumo do dia vai para `indicadores_diarios`.
+8. **Manutenção.** Snapshots com mais de 30 dias expiram, e os arquivos que nenhum snapshot usa são apagados, para o lakehouse não crescer sem controle.
+9. **Painel.** O site é gerado com Jinja2. Só o mapa usa um serviço externo: os blocos de fundo do OpenStreetMap. As tabelas de conjuntos e de endereços também são publicadas em CSV, Parquet e JSON.
 
 ## Tabelas do lakehouse
 
@@ -92,6 +97,8 @@ flowchart LR
 | `verificacoes` | Prata | Cada verificação de arquivo: status HTTP, tempo, tamanho, data no servidor | mês da verificação |
 | `esquemas` | Prata | As colunas de cada arquivo, sempre que mudam | sem partição |
 | `eventos` | Prata | Conjuntos novos e removidos, arquivos que saíram ou voltaram ao ar, colunas que mudaram | mês do evento |
+| `amostras_enderecos` | Prata | Cada amostra de endereços de um conjunto: colunas usadas, linhas lidas e resultado | mês da amostra |
+| `enderecos` | Prata | Cada endereço sorteado, com as coordenadas, a precisão do geocodebr e a distância até a coordenada publicada | mês da amostra |
 | `indicadores_diarios` | Ouro | Os indicadores de cada portal, um registro por dia | sem partição |
 
 ## Decisões de engenharia
@@ -103,7 +110,10 @@ flowchart LR
 - **Educação com os servidores.** O observatório se identifica no `User-Agent`, respeita o `robots.txt`, faz no máximo dois pedidos simultâneos por servidor e lê só os trechos de que precisa, em vez de baixar os arquivos inteiros.
 - **Proteção contra coletas ruins.** Se um portal devolver menos da metade dos conjuntos da coleta anterior, a coleta do dia é descartada, para que uma falha da API não pareça uma remoção em massa.
 - **Classificação conservadora.** Acesso negado, limite de acessos, tempo esgotado e erro de certificado contam como "inconclusivo" e ficam fora do percentual de arquivos no ar, porque podem ser bloqueios ao próprio observatório, que roda em servidores fora do Brasil.
-- **Testes sem internet.** Os 66 testes simulam as respostas dos servidores, inclusive os pedidos por trechos, e rodam no Linux e no Windows a cada envio.
+- **Geolocalização sem API.** O geocodebr roda dentro da execução, sobre as tabelas do CNEFE (cerca de 1,1 GB, guardadas no cache do GitHub Actions), sem limite de consultas. Todos os endereços do dia vão numa única chamada, e só os municípios presentes na amostra são carregados na memória.
+- **Coordenadas em UTM.** A Prefeitura de Belo Horizonte publica pontos em UTM (SIRGAS 2000). A conversão para latitude e longitude usa a série de Krüger, com a zona deduzida do ponto achado, e os testes a comparam com o pyproj.
+- **Privacidade.** Das linhas dos arquivos, só as colunas de endereço e de coordenadas são lidas; o resto é descartado antes de qualquer gravação.
+- **Testes sem internet.** Os 105 testes simulam as respostas dos servidores, inclusive os pedidos por trechos, trocam o geocodebr por uma versão falsa e rodam no Linux e no Windows a cada envio.
 
 A [metodologia completa](https://americolv.github.io/observatorio-dados-abertos/metodologia.html) explica as regras de cada indicador e os limites da medição.
 
@@ -125,6 +135,8 @@ python -m http.server 8000 --bind 127.0.0.1 --directory site          # abra htt
 
 Sem `--portais`, a coleta passa pelos 7 portais e leva alguns minutos. O lakehouse fica em `dados/lakehouse` e o painel em `site`. O comando `python -m observatorio painel` gera o painel de novo a partir do lakehouse, sem coletar nada.
 
+Na primeira execução com endereços, o geocodebr baixa as tabelas do CNEFE (cerca de 1,1 GB) para o cache dele. Para pular a etapa de endereços, use `--sem-enderecos`.
+
 ## Como consultar os dados
 
 A tabela de conjuntos do dia está publicada em Parquet, e o DuckDB lê direto do painel:
@@ -134,6 +146,16 @@ SELECT portal, situacao, count(*) AS conjuntos
 FROM 'https://americolv.github.io/observatorio-dados-abertos/dados/conjuntos.parquet'
 GROUP BY ALL
 ORDER BY portal, conjuntos DESC;
+```
+
+Os endereços da amostra também estão publicados. Esta consulta mostra, por portal, a parte dos endereços achada no número exato:
+
+```sql
+SELECT portal, count(*) AS enderecos,
+       round(100 * avg(CASE WHEN precisao = 'numero' THEN 1 ELSE 0 END)) AS pct_numero_exato
+FROM 'https://americolv.github.io/observatorio-dados-abertos/dados/enderecos.parquet'
+GROUP BY portal
+ORDER BY pct_numero_exato DESC;
 ```
 
 O lakehouse completo, com o histórico, pode ser lido com o PyIceberg depois de uma execução local:
@@ -161,13 +183,15 @@ src/observatorio/
 ├── rede.py            sessão HTTP, limite por servidor, robots.txt e leitura por trechos
 ├── esquema.py         colunas de CSV, Parquet e ZIP remotos
 ├── verificacao.py     verificação dos arquivos e escolha do que verificar no dia
+├── enderecos.py       amostra de endereços, geocodebr e comparação com as coordenadas
 ├── lakehouse.py       tabelas Iceberg, SCD tipo 2 e manutenção
 ├── indicadores.py     indicadores de cada conjunto e agregados em DuckDB
 ├── pipeline.py        uma execução completa, do começo ao fim
 ├── site.py            geração do painel
 ├── templates/         páginas HTML (Jinja2)
-└── estaticos/         CSS, JavaScript e ícone
+└── estaticos/         CSS, JavaScript, Leaflet e ícone
 tests/                 testes com pytest, sem acesso à internet
+docs/                  manual do desenvolvedor e imagens
 .github/workflows/     testes a cada envio e execução diária do observatório
 ```
 
@@ -177,6 +201,7 @@ tests/                 testes com pytest, sem acesso à internet
 - Só o arquivo principal de cada conjunto é verificado.
 - Nas APIs que não são séries do SGS, não há como saber a data do dado mais novo; vale a data registrada no portal.
 - Alguns portais bloqueiam acessos automatizados. Nesses dias, o painel mantém os números da última coleta bem-sucedida e mostra um aviso.
+- A amostra de endereços vem do começo de cada arquivo e o CNEFE é do Censo de 2022: ruas abertas ou renomeadas depois disso podem não ser achadas. Conjuntos sem coluna de número só podem ser achados até a rua.
 
 ## Licença
 
@@ -186,4 +211,4 @@ O código está sob a [licença MIT](LICENSE). Os dados coletados continuam sob 
 
 ## English summary
 
-**Open Data Observatory** checks the health of 7 Brazilian government open data portals (about 5,700 datasets) every day and publishes the results at [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/). For each dataset it measures whether it is **up to date** against the publisher's own declared frequency, whether its main file is **online**, whether it is **open** (open license and open format) and whether it is **documented**. A scheduled GitHub Actions workflow collects CKAN metadata, keeps full history in an **Apache Iceberg** lakehouse (PyIceberg with a SQLite catalog, bronze/silver/gold layers, SCD type 2 written as a single Iceberg transaction), checks files with HTTP `HEAD` and `Range` requests (reading only a CSV header, a Parquet footer or a ZIP index), computes indicators with **DuckDB** and publishes a static dashboard on GitHub Pages. The lakehouse is persisted between runs as a GitHub release asset, so the whole project runs at no cost.
+**Open Data Observatory** checks the health of 7 Brazilian government open data portals (about 5,700 datasets) every day and publishes the results at [americolv.github.io/observatorio-dados-abertos](https://americolv.github.io/observatorio-dados-abertos/). For each dataset it measures whether it is **up to date** against the publisher's own declared frequency, whether its main file is **online**, whether it is **open** (open license and open format) and whether it is **documented**. A scheduled GitHub Actions workflow collects CKAN metadata, keeps full history in an **Apache Iceberg** lakehouse (PyIceberg with a SQLite catalog, bronze/silver/gold layers, SCD type 2 written as a single Iceberg transaction), checks files with HTTP `HEAD` and `Range` requests (reading only a CSV header, a Parquet footer or a ZIP index), computes indicators with **DuckDB** and publishes a static dashboard on GitHub Pages. An address **map** samples up to 150 addresses from each dataset that publishes them, geocodes them against IBGE's national address file (CNEFE) with Ipea's **geocodebr**, and, when the dataset also publishes coordinates, measures how far the published point is from the geocoded one. The lakehouse is persisted between runs as a GitHub release asset, so the whole project runs at no cost.

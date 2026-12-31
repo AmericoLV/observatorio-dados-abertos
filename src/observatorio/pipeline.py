@@ -13,7 +13,7 @@ from pathlib import Path
 import requests
 from pyiceberg.expressions import EqualTo
 
-from . import ckan, indicadores, site
+from . import ckan, enderecos, indicadores, site
 from .config import FUSO, carregar_portais
 from .lakehouse import Lakehouse
 from .normalizacao import converter_pacote, escolher_principal
@@ -37,6 +37,10 @@ class Opcoes:
     tempo_maximo_verificacoes: float = 25 * 60
     trabalhadores: int = 12
     por_servidor: int = 2
+    amostrar_enderecos: bool = True
+    limite_enderecos: int = 150  # conjuntos amostrados por execução
+    tempo_maximo_enderecos: float = 8 * 60
+    geolocalizador: enderecos.Geolocalizador | None = None  # os testes trocam o geocodebr por um falso
 
 
 def _por_conjunto(linhas: list[dict]) -> dict[tuple[str, str], list[dict]]:
@@ -195,7 +199,16 @@ def executar(opcoes: Opcoes) -> dict:
         log.info("verificações concluídas: %s", dict(contagem))
     lakehouse.anexar("eventos", eventos)
 
-    # 5. Indicadores (camada ouro) ----------------------------------------------------------
+    # 5. Endereços: amostra, geolocalização no CNEFE e comparação com as coordenadas publicadas --
+    if opcoes.amostrar_enderecos:
+        try:
+            resumo["enderecos"] = _atualizar_enderecos(lakehouse, portais, atuais, principais, ultimas, hoje,
+                                                       sessao_verificacao, opcoes)
+        except Exception as erro:  # noqa: BLE001 - o mapa não pode derrubar a execução do dia
+            log.exception("endereços: a etapa falhou; o mapa continua com as amostras anteriores")
+            resumo["enderecos"] = {"erro": f"{type(erro).__name__}: {str(erro)[:300]}"}
+
+    # 6. Indicadores (camada ouro) ----------------------------------------------------------
     avaliados, por_portal, por_organizacao = _indicadores(atuais, principais, ultimas, hoje)
     campos_diarios = ("n_conjuntos", "n_recursos", "pct_atualizado", "pct_em_dia", "pct_no_ar", "pct_aberto",
                       "pct_documentado", "indice", "n_verificados_7d", "n_fora_do_ar", "n_atrasados",
@@ -204,10 +217,10 @@ def executar(opcoes: Opcoes) -> dict:
                              [{"data": hoje, "portal": p["portal"], **{c: p[c] for c in campos_diarios}}
                               for p in por_portal])
 
-    # 6. Manutenção do lakehouse -----------------------------------------------------------
+    # 7. Manutenção do lakehouse -----------------------------------------------------------
     resumo["arquivos_removidos_na_manutencao"] = sum(lakehouse.manutencao().values())
 
-    # 7. Painel -------------------------------------------------------------------------------
+    # 8. Painel -------------------------------------------------------------------------------
     resumo["segundos"] = round(time.monotonic() - inicio, 1)
     resumo["fim"] = dt.datetime.now(dt.UTC).isoformat()
     (lakehouse.pasta / "ultima_execucao.json").write_text(json.dumps(resumo, ensure_ascii=False, indent=2,
@@ -235,6 +248,51 @@ def _ultimas_verificacoes(lakehouse: Lakehouse, agora: dt.datetime) -> dict[tupl
     return _mais_recente(verificacoes, "verificado_em")
 
 
+def _atualizar_enderecos(lakehouse: Lakehouse, portais, atuais, principais, ultimas, hoje: dt.date,
+                         sessao: requests.Session, opcoes: Opcoes) -> dict:
+    """Escolhe os conjuntos do dia, faz as amostras, procura os endereços no CNEFE e grava o resultado."""
+    marca = time.monotonic()
+    esquemas = _mais_recente(lakehouse.ler("esquemas").to_pylist(), "verificado_em")
+    anteriores = _mais_recente(lakehouse.ler("amostras_enderecos", colunas=(
+        "portal", "conjunto_id", "url", "amostrado_em", "resultado")).to_pylist(), "amostrado_em")
+    candidatos = enderecos.escolher_candidatos(atuais, principais, esquemas, ultimas, anteriores, portais, hoje,
+                                               opcoes.limite_enderecos)
+    if not candidatos:
+        log.info("endereços: nenhum conjunto precisa de amostra hoje")
+        return {"conjuntos": 0}
+    log.info("endereços: lendo o começo do arquivo de %d conjuntos", len(candidatos))
+    amostras = enderecos.amostrar_todos(candidatos, sessao, por_servidor=opcoes.por_servidor,
+                                        tempo_maximo=opcoes.tempo_maximo_enderecos)
+    lista = [endereco for amostra in amostras for endereco in amostra.enderecos]
+    segundos_leitura = round(time.monotonic() - marca, 1)
+    resultados: dict[int, dict] = {}
+    if lista:
+        log.info("endereços: procurando %d endereços no CNEFE", len(lista))
+        resultados = (opcoes.geolocalizador or enderecos.geolocalizar_com_geocodebr)(lista)
+    linhas_amostras, linhas_enderecos = enderecos.montar_linhas(amostras, resultados)
+    # Primeiro os endereços: uma amostra só aparece no mapa se os endereços dela estiverem gravados.
+    lakehouse.anexar("enderecos", linhas_enderecos)
+    lakehouse.anexar("amostras_enderecos", linhas_amostras)
+    por_precisao = Counter(linha["precisao"] or "nao_encontrado" for linha in linhas_enderecos)
+    log.info("endereços: %d amostras, %s", len(amostras), dict(por_precisao))
+    return {
+        "conjuntos": len(amostras), "por_resultado": dict(Counter(a.resultado for a in amostras)),
+        "enderecos": len(linhas_enderecos), "por_precisao": dict(por_precisao),
+        "segundos_leitura": segundos_leitura, "segundos": round(time.monotonic() - marca, 1),
+    }
+
+
+def _mapa(lakehouse: Lakehouse, portais, avaliados: list[dict]) -> dict:
+    """Dados do mapa: a amostra mais recente de cada conjunto, com os endereços dela."""
+    nomes = {p.id: p.nome for p in portais}
+    amostras = [a for a in lakehouse.ler("amostras_enderecos").to_pylist() if a["resultado"] == "ok"]
+    if not amostras:
+        return enderecos.resumir_mapa([], [], avaliados, nomes)
+    desde = min(a["amostrado_em"] for a in _mais_recente(amostras, "amostrado_em").values())
+    linhas = lakehouse.ler_desde("enderecos", "amostrado_em", desde).to_pylist()
+    return enderecos.resumir_mapa(amostras, linhas, avaliados, nomes)
+
+
 def _indicadores(atuais, principais, ultimas, hoje):
     avaliados = [
         indicadores.avaliar_conjunto(c, principais.get((c["portal"], c["conjunto_id"])),
@@ -248,7 +306,8 @@ def _indicadores(atuais, principais, ultimas, hoje):
 def _publicar(lakehouse, portais, avaliados, por_portal, por_organizacao, hoje, agora, resumo, pasta: Path) -> None:
     historico = lakehouse.ler("indicadores_diarios").to_pylist()
     eventos_recentes = lakehouse.ler_desde("eventos", "data", hoje - dt.timedelta(days=30)).to_pylist()
-    site.gerar(pasta, portais, avaliados, por_portal, por_organizacao, historico, eventos_recentes, resumo, agora)
+    site.gerar(pasta, portais, avaliados, por_portal, por_organizacao, historico, eventos_recentes, resumo, agora,
+               mapa=_mapa(lakehouse, portais, avaliados))
 
 
 def regerar_painel(pasta_lakehouse: Path, pasta_site: Path) -> None:

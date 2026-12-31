@@ -56,3 +56,46 @@ def test_gerar_painel(tmp_path):
     assert "tempo esgotado" in inicio  # a falha de coleta aparece no aviso
     dados = json.loads((site / "dados" / "conjuntos.json").read_text(encoding="utf-8"))
     assert len(dados["linhas"]) == 2 and "situacao" in dados["campos"]
+    # Sem amostras de endereços, a página do mapa existe e explica por que está vazia.
+    assert "ainda não foram feitas" in (site / "mapa.html").read_text(encoding="utf-8")
+    assert 'href="mapa.html"' in inicio
+
+
+def test_gerar_painel_com_mapa(tmp_path):
+    portais = [Portal("p", "Portal P", "Órgão P", "Municipal", "https://p.gov.br", uf="MG", municipio="Belo Horizonte")]
+    conjunto = {"portal": "p", "conjunto_id": "c1", "titulo": "Escolas <municipais>", "organizacao": "Org",
+                "url_pagina": "https://p.gov.br/dataset/c1", "n_recursos": 1, "formatos": ["CSV"]}
+    avaliados = [avaliar_conjunto(conjunto, None, None, HOJE)]
+    por_portal, por_org = agregar(avaliados)
+    amostrado = dt.datetime(2026, 12, 31, 10, tzinfo=dt.UTC)
+    mapa = {
+        "totais": {"n_conjuntos": 1, "n_portais": 1, "n_amostra": 2, "pct_numero": 0.5, "pct_rua": 0.5,
+                   "pct_nao_localizado": 0.5, "n_comparados": 1, "mediana_distancia": 12.0,
+                   "por_precisao": {"numero": 1, "numero_aproximado": 0, "logradouro": 0, "cep": 0, "localidade": 0,
+                                    "municipio": 0, "nao_encontrado": 1}},
+        "conjuntos": [{"portal": "p", "portal_nome": "Portal P", "conjunto_id": "c1", "titulo": "Escolas <municipais>",
+                       "url_pagina": "https://p.gov.br/dataset/c1", "amostrado_em": amostrado, "n_amostra": 2,
+                       "pct_numero": 0.5, "pct_rua": 0.5, "pct_nao_localizado": 0.5, "n_comparados": 1,
+                       "mediana_distancia": 1520.0, "n_com_coordenadas": 1, "sem_numero": False}],
+        "pontos": [[-19.9191, -43.9386, 0, 0, "RUA DA BAHIA, 1148", "Belo Horizonte - MG",
+                    "RUA DA BAHIA, 1148 - CENTRO, BELO HORIZONTE - MG", 6, 12]],
+        "linhas": [{"portal": "p", "titulo": "Escolas <municipais>", "conjunto_id": "c1", "amostrado_em": amostrado,
+                    "linha": 2, "texto": "RUA DA BAHIA, 1148", "municipio": "Belo Horizonte", "uf": "MG",
+                    "lat": -19.9191, "lon": -43.9386, "precisao": "numero", "tipo_resultado": "dn03",
+                    "desvio_metros": 6.0, "endereco_encontrado": "RUA DA BAHIA, 1148", "lat_publicada": -19.9190,
+                    "lon_publicada": -43.9386, "distancia_m": 12.0}],
+    }
+    gerar(tmp_path / "site", portais, avaliados, por_portal, por_org, [], [], {"portais": {}},
+          dt.datetime(2026, 12, 31, 10, 5, tzinfo=dt.UTC), mapa=mapa)
+
+    site = tmp_path / "site"
+    pagina = (site / "mapa.html").read_text(encoding="utf-8")
+    assert "Escolas &lt;municipais&gt;" in pagina and "1,5 km" in pagina and "12 m" in pagina
+    assert 'aria-current="page">Mapa' in pagina and "assets/leaflet.js" in pagina
+    for nome in ("assets/leaflet.js", "assets/leaflet.css", "assets/mapa.js", "dados/enderecos.csv",
+                 "dados/enderecos.parquet"):
+        assert (site / nome).exists(), nome
+    dados = json.loads((site / "dados" / "enderecos.json").read_text(encoding="utf-8"))
+    assert dados["precisoes"][0] == "numero" and dados["conjuntos"][0][3] == "Escolas <municipais>"
+    assert dados["pontos"] == mapa["pontos"]
+    assert "2026-12-31T10:00:00+00:00" in (site / "dados" / "enderecos.csv").read_text(encoding="utf-8-sig")

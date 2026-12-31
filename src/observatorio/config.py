@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 URL_PROJETO = "https://github.com/AmericoLV/observatorio-dados-abertos"
 URL_PAINEL = "https://americolv.github.io/observatorio-dados-abertos/"
-USER_AGENT = f"ObservatorioDadosAbertos/0.1 (+{URL_PROJETO})"
+USER_AGENT = f"ObservatorioDadosAbertos/0.2 (+{URL_PROJETO})"
 FUSO = ZoneInfo("America/Sao_Paulo")
 
 
@@ -21,6 +21,10 @@ class Portal:
     orgao: str
     esfera: str
     url: str
+    # Estado e município de todos os endereços do portal, quando ele é de um só estado ou município.
+    # Servem para geolocalizar endereços de arquivos que não têm as colunas de UF ou de município.
+    uf: str | None = None
+    municipio: str | None = None
 
 
 def carregar_portais(caminho: str | Path | None = None) -> list[Portal]:

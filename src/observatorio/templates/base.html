@@ -10,6 +10,7 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="{{ URL_PAINEL }}">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  {% block cabeca %}{% endblock %}
   <link rel="stylesheet" href="assets/estilo.css">
 </head>
 <body>
@@ -23,6 +24,7 @@
       <nav aria-label="Seções">
         <a href="index.html"{% if pagina == "index.html" %} aria-current="page"{% endif %}>Visão geral</a>
         <a href="conjuntos.html"{% if pagina == "conjuntos.html" %} aria-current="page"{% endif %}>Conjuntos</a>
+        <a href="mapa.html"{% if pagina == "mapa.html" %} aria-current="page"{% endif %}>Mapa</a>
         <a href="metodologia.html"{% if pagina == "metodologia.html" %} aria-current="page"{% endif %}>Metodologia</a>
         <a href="{{ URL_PROJETO }}">Código</a>
       </nav>

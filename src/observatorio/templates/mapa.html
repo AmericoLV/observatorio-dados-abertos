@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block titulo %}Mapa dos endereços{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="assets/leaflet.css">{% endblock %}
+{% block conteudo %}
+{% set t = mapa.totais %}
+<section class="abertura">
+  <p class="sobretitulo">Endereços publicados</p>
+  <h1>Os endereços dos dados abertos chegam ao mapa?</h1>
+  <p class="lide">Muitos conjuntos trazem endereços: de empresas, escolas, licenças, acidentes de trânsito. O observatório sorteia até 150 endereços do arquivo principal de cada um e procura cada endereço no CNEFE, o cadastro de endereços do IBGE, com o <a href="https://github.com/ipea/geocodebr">geocodebr</a>, do Ipea. Cada ponto do mapa é um endereço, na cor da precisão com que foi achado.</p>
+</section>
+
+{% if mapa.conjuntos %}
+<section aria-labelledby="titulo-numeros-mapa">
+  <h2 id="titulo-numeros-mapa" class="visualmente-oculto">Números gerais</h2>
+  <div class="numeros">
+    <div class="numero"><span class="numero-valor">{{ t.n_conjuntos|numero }}</span><span class="numero-rotulo">conjuntos com endereços, em {{ t.n_portais }} {{ "portal" if t.n_portais == 1 else "portais" }}</span></div>
+    <div class="numero"><span class="numero-valor">{{ t.n_amostra|numero }}</span><span class="numero-rotulo">endereços procurados no CNEFE</span></div>
+    <div class="numero"><span class="numero-valor">{{ t.pct_numero|porcentagem }}</span><span class="numero-rotulo">achados no número exato</span></div>
+    <div class="numero"><span class="numero-valor">{{ t.pct_rua|porcentagem }}</span><span class="numero-rotulo">achados ao menos na rua</span></div>
+    <div class="numero"><span class="numero-valor">{{ t.pct_nao_localizado|porcentagem }}</span><span class="numero-rotulo">só no município ou não achados</span></div>
+    {% if t.n_comparados %}
+    <div class="numero"><span class="numero-valor">{{ t.mediana_distancia|metros }}</span><span class="numero-rotulo">até a coordenada publicada (mediana)</span><span class="sub">em {{ t.n_comparados|numero }} endereços achados no número exato</span></div>
+    {% endif %}
+  </div>
+</section>
+
+<section aria-labelledby="titulo-mapa">
+  <h2 id="titulo-mapa">Mapa</h2>
+  <form class="filtros filtros-mapa" onsubmit="return false">
+    <label>Portal
+      <select id="mapa-portal">
+        <option value="">Todos</option>
+        {% for id, nome in portais_mapa %}<option value="{{ id }}">{{ nome }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Conjunto
+      <select id="mapa-conjunto"><option value="">Todos</option></select>
+    </label>
+  </form>
+  <fieldset class="legenda" id="mapa-legenda">
+    <legend>Precisão do ponto (desmarque para esconder)</legend>
+    {% for chave, rotulo in PRECISOES.items() %}
+    <label><input type="checkbox" value="{{ loop.index0 }}" checked><span class="ponto" style="background: {{ CORES_PRECISAO[chave] }}" aria-hidden="true"></span>{{ rotulo }} <span class="legenda-total" data-precisao="{{ loop.index0 }}">{{ t.por_precisao[chave]|numero }}</span></label>
+    {% endfor %}
+  </fieldset>
+  <div id="mapa" class="mapa" role="region" aria-label="Mapa com os endereços achados no CNEFE"></div>
+  <p class="contagem" id="mapa-contagem" aria-live="polite">Carregando o mapa…</p>
+  <p class="nota">Ficaram fora do mapa {{ t.por_precisao.nao_encontrado|numero }} endereços que não foram achados nem no município. Clique num ponto para ver o endereço publicado e o achado. Fundo do mapa: OpenStreetMap.</p>
+</section>
+
+<section aria-labelledby="titulo-tabela-mapa">
+  <h2 id="titulo-tabela-mapa">Conjunto por conjunto</h2>
+  <p class="secao-lide">Percentuais sobre os endereços da amostra de cada conjunto. A última coluna vale para os conjuntos que também publicam coordenadas: é a distância mediana entre o ponto publicado e o ponto achado pelo endereço, nos endereços achados no número exato.</p>
+  <div class="rolagem">
+    <table class="tabela tabela-mapa">
+      <thead>
+        <tr>
+          <th scope="col">Conjunto</th>
+          <th scope="col">Portal</th>
+          <th scope="col" class="num">Endereços</th>
+          <th scope="col" class="num">Número exato</th>
+          <th scope="col" class="num">Ao menos na rua</th>
+          <th scope="col" class="num">Só município ou não achados</th>
+          <th scope="col" class="num">Até a coordenada publicada</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in mapa.conjuntos %}
+        <tr>
+          <th scope="row"><a href="{{ c.url_pagina }}">{{ c.titulo }}</a><span class="sub">{% if c.sem_numero %}Sem número dos imóveis no arquivo. {% endif %}Amostra de {{ c.amostrado_em|data_br }} · <a href="mapa.html?conjunto={{ c.portal }}:{{ c.conjunto_id }}#titulo-mapa">ver no mapa</a></span></th>
+          <td>{{ c.portal_nome }}</td>
+          <td class="num">{{ c.n_amostra|numero }}</td>
+          <td class="num">{{ c.pct_numero|porcentagem }}</td>
+          <td class="num">{{ c.pct_rua|porcentagem }}</td>
+          <td class="num">{{ c.pct_nao_localizado|porcentagem }}</td>
+          <td class="num">{% if c.n_comparados %}{{ c.mediana_distancia|metros }}<span class="sub">em {{ c.n_comparados|numero }} endereços</span>{% elif c.n_com_coordenadas %}<span class="sub">nenhum no número exato</span>{% else %}<span class="sub">não publica</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% else %}
+<p class="vazio">As amostras de endereços ainda não foram feitas. Elas aparecem aqui depois da próxima coleta.</p>
+{% endif %}
+
+<section class="como-ler" aria-labelledby="titulo-como-ler-mapa">
+  <h2 id="titulo-como-ler-mapa">Como ler o mapa</h2>
+  <dl class="definicoes">
+    <div><dt>Número exato</dt><dd>O CNEFE tem esse número nessa rua. O ponto é a média das coordenadas dos endereços com esse número, como os apartamentos de um prédio.</dd></div>
+    <div><dt>Número aproximado</dt><dd>A rua foi achada, mas o número não existe no CNEFE. O ponto é estimado a partir dos números vizinhos na mesma rua.</dd></div>
+    <div><dt>Só a rua</dt><dd>O endereço não tem número. O ponto é a média dos endereços da rua e tende para o trecho com mais imóveis.</dd></div>
+    <div><dt>Só o CEP, o bairro ou o município</dt><dd>A rua não foi achada. O ponto é a média dos endereços do CEP, do bairro ou do município e pode ficar a quilômetros do lugar certo.</dd></div>
+  </dl>
+  <p>A <a href="metodologia.html#enderecos">metodologia</a> explica como os conjuntos e os endereços são escolhidos. Os endereços da amostra estão em <a href="dados/enderecos.csv">CSV</a> e <a href="dados/enderecos.parquet">Parquet</a>.</p>
+</section>
+
+<noscript><p class="aviso">O mapa precisa de JavaScript. A tabela acima e o arquivo <a href="dados/enderecos.csv">CSV</a> trazem os mesmos dados.</p></noscript>
+<script>
+  window.OBSERVATORIO_MAPA = { precisoes: {{ PRECISOES|tojson }}, cores: {{ CORES_PRECISAO|tojson }} };
+</script>
+<script src="assets/leaflet.js" defer></script>
+<script src="assets/mapa.js" defer></script>
+{% endblock %}

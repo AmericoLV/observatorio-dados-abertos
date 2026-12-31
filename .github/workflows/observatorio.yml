@@ -45,6 +45,21 @@ jobs:
       - name: Instalar o observatório
         run: pip install .
 
+      # O geocodebr procura os endereços nas tabelas do CNEFE (IBGE), cerca de 1,1 GB. Elas ficam no cache
+      # do GitHub Actions e só são baixadas de novo quando o geocodebr passar a usar outra versão dos dados.
+      - name: Descobrir a versão dos dados do CNEFE usada pelo geocodebr
+        id: cnefe
+        run: echo "versao=$(python -c 'from geocodebr.constants import DATA_RELEASE; print(DATA_RELEASE)')" >> "$GITHUB_OUTPUT"
+
+      - name: Restaurar os dados do CNEFE
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/geocodebr
+          key: cnefe-${{ steps.cnefe.outputs.versao }}
+
+      - name: Baixar os dados do CNEFE que faltarem
+        run: python -c "import geocodebr; geocodebr.download_cnefe('todas', verboso=False)"
+
       - name: Restaurar o lakehouse da última execução
         run: |
           mkdir -p /tmp/observatorio
